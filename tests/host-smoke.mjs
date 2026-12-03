@@ -156,6 +156,13 @@ check("an unreachable registry is reported, not thrown", update.ok === false, up
 check("check-update error code", update.error.code === "check-failed", update.error);
 check("check-update reports the installed version", "installed" in update.error.details, update.error.details);
 
+// The plugin tracks its own package through a separate endpoint.
+const pluginRes = await call("POST", "check-plugin-update");
+const pluginUpdate = JSON.parse(pluginRes.body).result;
+check("an unreachable registry fails the plugin check too", pluginUpdate.ok === false, pluginUpdate);
+check("check-plugin-update error code", pluginUpdate.error.code === "check-failed", pluginUpdate.error);
+check("check-plugin-update reports the installed plugin version", typeof pluginUpdate.error.details.installed === "string", pluginUpdate.error.details);
+
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);

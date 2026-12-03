@@ -1,6 +1,7 @@
 # dsh-service-panel
 
 给 DeepSeek Harness Web 面板加一个服务控制图标：一键**重启**、**关闭**服务，并**检查 / 安装 harness 更新**。
+设置页还带一条 **点个 Star ⭐ · 提 issue ↗** 的外链，以及**本插件自己**的更新检查。
 
 默认带**安全闸**：有会话或后台任务在跑时，重启与关闭会被**直接拒绝**（不是弹窗让你自己判断），
 关闭还支持**延迟**与**等空闲**，每次重启都会记进历史，失败时直接告诉你原因。
@@ -63,7 +64,7 @@
 
 ### 设置页
 
-宿主 Settings 里会多出一页「服务控制」：顶部是三项设置，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
+宿主 Settings 里会多出一页「服务控制」：顶部一条横栏是**点个 Star ⭐ · 遇到问题？提 issue ↗** 与当前插件版本号，往下是五项设置，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
 
 | 设置 | 存在哪 | 说明 |
 | --- | --- | --- |
@@ -71,8 +72,9 @@
 | **重启页面倒计时** | 浏览器 | 重启成功后本页保留的秒数（1–30，默认 5），到点卡片转为「服务已重启」 |
 | **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一，只画图标、不带文字 |
 | **图标颜色** | 浏览器 | 「跟随主题」用 harness 的强调色；「跟随插件」借用主题插件的主色（已适配 Claude Style 与壁纸引擎），选它时行尾会显示**实际取到的色值**，取不到就写「未检测到」 |
+| **插件更新** | npm | 点「检查更新」执行 `npm view dsh-service-panel@latest version`，只比对本插件自己的包；有新版给出 `x → y` 并提示装完重启一次 |
 
-运行信息来自宿主的 `status` 接口，与浮层卡片同一份数据；「检查更新」只做一次 `npm view` 查询，不改动任何文件。
+运行信息来自宿主的 `status` 接口，与浮层卡片同一份数据；两个「检查更新」都只做一次 `npm view` 查询，不改动任何文件——上方那个查**本插件**（`dsh-service-panel`），运行信息里那个查**宿主**（`@deepseek-ai/dsh`）。
 有新版本时给出「发现新版本 x → y」，并提示到浮层卡片里点「更新并重启」。
 
 - 开机自启动**只碰这一个 .cmd 文件**：不写注册表、不建计划任务、不扫进程；非 Windows 平台直接显示「当前平台不支持」
@@ -147,8 +149,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.5.5`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.5.5 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.6.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.6.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -168,8 +170,8 @@ node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端�
 | `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳** |
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
 | `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**） |
-| `host-smoke.mjs` | HTTP 门禁：方法、body 上限、畸形 JSON、401/403、未知端点、更新检查失败路径 |
-| `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页四项偏好的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**图标只画 glyph、主题插件主色接管** |
+| `host-smoke.mjs` | HTTP 门禁：方法、body 上限、畸形 JSON、401/403、未知端点、宿主与插件两条更新检查的失败路径 |
+| `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页四项偏好的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**图标只画 glyph、主题插件主色接管**、**Star 外链与插件版本号**、**插件自检走独立端点** |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 

@@ -248,6 +248,18 @@ const fetchStub = async function (url, init) {
 			action: "set-autostart",
 			autostart: { supported: true, enabled: body.payload.enabled === true, path: "C:/Startup/dsh-service-panel.cmd", command: '"node" "dsh" "web"' }
 		};
+	} else if (body.method === "check-plugin-update") {
+		result = {
+			ok: true,
+			update: {
+				installed: "0.5.5",
+				latest: "0.6.0",
+				updateAvailable: true,
+				distTag: "latest",
+				package: "dsh-service-panel",
+				checkedAt: "2026-12-03T06:00:00.000Z"
+			}
+		};
 	} else if (body.method === "check-update") {
 		result = {
 			ok: true,
@@ -268,6 +280,7 @@ const fetchStub = async function (url, init) {
 				port: 18082,
 				origin: "http://127.0.0.1:18082",
 				version: "0.3.0",
+				pluginVersion: "0.5.5",
 				node: "26.13.1",
 				uptimeSec: 60,
 				platform: "win32",
@@ -345,7 +358,7 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has four rows", byClass(settings, "dsc-set-row").length === 4, byClass(settings, "dsc-set-row").length);
+check("the settings page has five rows", byClass(settings, "dsc-set-row").length === 5, byClass(settings, "dsc-set-row").length);
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
@@ -370,6 +383,24 @@ check("the build block names the pid", factText.includes("4242"), factText);
 check("the build block names uptime", factText.includes("已运行") && factText.includes("1 分"), factText);
 check("the build block names the profile", factText.includes("配置") && factText.includes("web"), factText);
 
+// The header carries the two external links and this plugin's own version.
+const starBar = byClass(settings, "dsc-star-bar")[0];
+check("the header offers a star link", starBar !== undefined, starBar && starBar.props.className);
+const starLinks = byClass(settings, "dsc-star-link");
+check("two external links are offered", starLinks.length === 2, starLinks.length);
+check("the star link points at the repo", starLinks[0] !== undefined && starLinks[0].props.href === "https://github.com/nirvana9797/dsh-service-panel", starLinks[0] && starLinks[0].props.href);
+check("the issue link points at the issue form", starLinks[1] !== undefined && starLinks[1].props.href === "https://github.com/nirvana9797/dsh-service-panel/issues/new", starLinks[1] && starLinks[1].props.href);
+check("the links open in a new tab", starLinks.every((link) => link.props.target === "_blank" && link.props.rel === "noreferrer noopener"), starLinks.map((link) => link.props.target).join(","));
+check("the star bar names the plugin version", textOf(starBar).includes("v0.5.5"), textOf(starBar));
+
+const pluginButton = byClass(settings, "dsc-plugin-check")[0];
+check("the plugin row offers its own check", pluginButton !== undefined && textOf(pluginButton) === "检查更新", pluginButton && textOf(pluginButton));
+pluginButton.props.onClick();
+await settle();
+settings = render(Settings);
+check("the plugin check asks the host", rpcCalls.some((item) => item.method === "check-plugin-update"), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("a newer plugin build is announced", textOf(settings).includes("插件有新版本 0.5.5 → 0.6.0"), textOf(settings));
+
 const checkButton = byClass(settings, "dsc-btn-inline")[0];
 check("the build block offers an update check", checkButton !== undefined && textOf(checkButton) === "检查更新", checkButton && textOf(checkButton));
 checkButton.props.onClick();
@@ -377,7 +408,8 @@ await settle();
 settings = render(Settings);
 check("the update check asks the host", rpcCalls.some((item) => item.method === "check-update"), JSON.stringify(rpcCalls.map((item) => item.method)));
 check("a newer build is announced", textOf(settings).includes("发现新版本 0.3.0 → 0.4.0"), textOf(settings));
-check("a newer build is highlighted", byClass(settings, "dsc-accent").length === 1, byClass(settings, "dsc-accent").length);
+// Both announcements are accented: the plugin's own row and the harness card.
+check("both newer builds are highlighted", byClass(settings, "dsc-accent").length === 2, byClass(settings, "dsc-accent").length);
 
 const toggle = byClass(settings, "dsc-toggle")[0];
 check("autostart is a toggle", toggle !== undefined && toggle.type === "button", toggle && toggle.type);
