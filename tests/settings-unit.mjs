@@ -358,7 +358,7 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has five rows", byClass(settings, "dsc-set-row").length === 5, byClass(settings, "dsc-set-row").length);
+check("the settings page has four rows", byClass(settings, "dsc-set-row").length === 4, byClass(settings, "dsc-set-row").length);
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
@@ -391,14 +391,20 @@ check("two external links are offered", starLinks.length === 2, starLinks.length
 check("the star link points at the repo", starLinks[0] !== undefined && starLinks[0].props.href === "https://github.com/nirvana9797/dsh-service-panel", starLinks[0] && starLinks[0].props.href);
 check("the issue link points at the issue form", starLinks[1] !== undefined && starLinks[1].props.href === "https://github.com/nirvana9797/dsh-service-panel/issues/new", starLinks[1] && starLinks[1].props.href);
 check("the links open in a new tab", starLinks.every((link) => link.props.target === "_blank" && link.props.rel === "noreferrer noopener"), starLinks.map((link) => link.props.target).join(","));
-check("the star bar names the plugin version", textOf(starBar).includes("v0.5.5"), textOf(starBar));
+// The version lives in the header and is on screen before any check runs.
+const versionPill = byClass(settings, "dsc-ver-pill")[0];
+check("the header carries the plugin version as a pill", versionPill !== undefined && textOf(versionPill).includes("v0.5.5"), versionPill && textOf(versionPill));
+check("the pill starts in the idle state", versionPill.props["data-state"] === "idle", versionPill.props["data-state"]);
+check("the pill is the check, not a second button", byClass(settings, "dsc-plugin-check").length === 0 && textOf(starBar).includes("v0.5.5"), textOf(starBar));
+check("no separate plugin row survives", textOf(settings).includes("插件更新") === false, textOf(settings));
 
-const pluginButton = byClass(settings, "dsc-plugin-check")[0];
-check("the plugin row offers its own check", pluginButton !== undefined && textOf(pluginButton) === "检查更新", pluginButton && textOf(pluginButton));
-pluginButton.props.onClick();
+versionPill.props.onClick();
 await settle();
 settings = render(Settings);
-check("the plugin check asks the host", rpcCalls.some((item) => item.method === "check-plugin-update"), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("the pill asks the host", rpcCalls.some((item) => item.method === "check-plugin-update"), JSON.stringify(rpcCalls.map((item) => item.method)));
+const checkedPill = byClass(settings, "dsc-ver-pill")[0];
+check("an available update takes over the pill", textOf(checkedPill) === "v0.5.5 → v0.6.0", textOf(checkedPill));
+check("an available update is flagged on the pill", checkedPill.props["data-state"] === "update", checkedPill.props["data-state"]);
 check("a newer plugin build is announced", textOf(settings).includes("插件有新版本 0.5.5 → 0.6.0"), textOf(settings));
 
 const checkButton = byClass(settings, "dsc-btn-inline")[0];
