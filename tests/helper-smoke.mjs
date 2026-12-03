@@ -71,7 +71,7 @@ appendFileSync(process.argv[2], "relaunched\\n");
 console.log("dsh web: http://127.0.0.1:" + process.argv[3] + "/?token=test-token");
 `;
 
-async function scenario(label, { mode, update, exitTimeoutMs }) {
+async function scenario(label, { mode, update, exitTimeoutMs, returnTo }) {
 	const dir = mkdtempSync(join(tmpdir(), "dsc-helper-"));
 	const port = await freePort();
 	const logPath = join(dir, "helper.log");
@@ -101,6 +101,7 @@ async function scenario(label, { mode, update, exitTimeoutMs }) {
 		port,
 		log: logPath,
 		update: update || null,
+		returnTo: returnTo || null,
 		exitTimeoutMs: exitTimeoutMs,
 		readyTimeoutMs: 1500,
 	};
@@ -153,6 +154,17 @@ async function scenario(label, { mode, update, exitTimeoutMs }) {
 		check(label + ": update was attempted", log.includes("installing "), log);
 		check(label + ": a failed update is reported, not fatal", log.includes("update failed"), log);
 	}
+	if (returnTo) {
+		// The token comes from the new process; everything else from the plan.
+		const expected = "http://127.0.0.1:" + port + "/settings?token=test-token&tab=2#top";
+		check(label + ": the recorded view is restored", log.includes(expected), log.slice(-500));
+		check(label + ": the fresh token is kept", log.includes("token=test-token"), log.slice(-500));
+		// A broken restore would open the bare root instead of the recorded view.
+		// Only the browser line counts: the relaunched process echoes its own URL too.
+		const opened = log.split(/\r?\n/).filter((line) => line.includes("browser suppressed by") || line.includes("browser opened at"));
+		check(label + ": exactly one browser target is opened", opened.length === 1, opened);
+		check(label + ": the bare root is not opened", opened.every((line) => !line.includes(":" + port + "/?token=test-token")), opened);
+	}
 	rmSync(dir, { recursive: true, force: true });
 }
 
@@ -163,9 +175,10 @@ await scenario("failed update", {
 	update: { package: "@deepseek-ai/dsh", version: "0.0.0-does-not-exist", distTag: "latest" },
 	exitTimeoutMs: 6000,
 });
+await scenario("restored view", { mode: "exit", exitTimeoutMs: 6000, returnTo: "/settings?tab=2#top" });
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);
 }
-console.log("helper smoke: OK (3 scenarios)");
+console.log("helper smoke: OK (4 scenarios)");

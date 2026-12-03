@@ -92,8 +92,21 @@ const react = {
 	}
 };
 
-/** Mutable server behaviour so one render can simulate a healthy or a dead host. */
-const server = { online: true, uptimeSec: 3725, updateAvailable: false, latest: "0.2.2-rc.5" };
+/**
+ * Mutable server behaviour so one render can simulate a healthy or a dead host.
+ * `active` drives the safety gate, `history` the diagnosis banner, and
+ * `scheduledStop` the pending-stop row.
+ */
+const server = {
+	online: true,
+	uptimeSec: 3725,
+	updateAvailable: false,
+	latest: "0.2.2-rc.5",
+	active: [],
+	history: null,
+	scheduledStop: null,
+	safety: { enabled: true }
+};
 
 // The panel polls on an interval; a test must not wait for it. Intervals are
 // neutered so the process can exit, and refresh() re-renders instead, which
@@ -136,7 +149,20 @@ const fetchStub = async function (url, init) {
 				cwd: "C:/work",
 				profile: "web",
 				argv: [],
-				pending: null
+				pending: null,
+				activity: {
+					checked: true,
+					active: server.active.length > 0,
+					agents: server.active.filter((item) => item.kind === "agent"),
+					jobs: server.active.filter((item) => item.kind === "job"),
+					items: server.active,
+					sources: ["agents"],
+					error: null
+				},
+				history: server.history,
+				scheduledStop: server.scheduledStop,
+				lastStop: null,
+				safety: server.safety
 			}
 		};
 	}
@@ -299,6 +325,104 @@ check("offline state hides the port", /端口\s*-/.test(textOf(card).replace(/\s
 const offlineDot = findByClass(card, "dsc-dot");
 check("offline dot state", offlineDot !== null && offlineDot.props["data-state"] === "offline", offlineDot && offlineDot.props["data-state"]);
 server.online = true;
+await refresh();
+render();
+
+// --- the safety gate blocks the flow before any rpc -------------------------
+server.active = [{ kind: "agent", id: "sess-1", label: null }];
+await refresh();
+card = render();
+check("active work is reported as a row", textOf(card).includes("进行中"), textOf(card));
+check("active work explains the gate", textOf(card).includes("默认被拒绝"), textOf(card));
+check("active work is listed by session", textOf(card).includes("会话 sess-1"), textOf(card));
+check("active work is counted", textOf(card).includes("1 个任务"), textOf(card));
+findByText(card, "重启服务").props.onClick();
+card = render();
+check("a guarded restart offers the override", findByText(card, "仍然重启") !== null, textOf(card));
+check("a guarded restart is not confirmed silently", textOf(card).includes("确认重启") === false, textOf(card));
+check("a guarded restart sends no rpc", rpcCalls.filter((call) => call.method === "restart").length === 0, JSON.stringify(rpcCalls.map((c) => c.method)));
+findByText(card, "取消").props.onClick();
+card = render();
+findByText(card, "关闭服务").props.onClick();
+card = render();
+check("a guarded stop offers the override", findByText(card, "仍然关闭") !== null, textOf(card));
+check("a guarded stop offers waiting for idle", findByText(card, "等空闲后关闭") !== null, textOf(card));
+check("a guarded stop sends no rpc", rpcCalls.filter((call) => call.method === "stop").length === 0, JSON.stringify(rpcCalls.map((c) => c.method)));
+const waitIdle = findByText(card, "等空闲后关闭");
+waitIdle.props.onClick();
+await settle();
+check("waiting for idle asks the host", rpcCalls.some((call) => call.method === "stop" && call.payload && call.payload.waitForIdle === true), JSON.stringify(rpcCalls.filter((c) => c.method === "stop")));
+const stopCalls = rpcCalls.filter((call) => call.method === "stop").length;
+
+// --- the collapsed tip warns that restart is protected ----------------------
+{
+	// Collapse without touching the gate state, so the tip is the only surface.
+	const escape = listeners.get("keydown");
+	if (typeof escape === "function") escape({ key: "Escape" });
+	const tip = textOf(render());
+	check("the collapsed tip names the protected count", tip.includes("1 个任务进行中"), tip);
+	check("the collapsed tip says restart is protected", tip.includes("重启已受保护"), tip);
+	openCard();
+	await settle();
+	render();
+}
+
+// --- the delayed stop is one click from the confirmation --------------------
+server.active = [];
+await refresh();
+card = render();
+findByText(card, "关闭服务").props.onClick();
+card = render();
+const delayStop = findByText(card, "30 秒后关闭");
+check("the confirmation offers a delayed stop", delayStop !== null, textOf(card));
+check("the delayed stop explains itself", delayStop !== null && typeof delayStop.props.title === "string" && delayStop.props.title.length > 0, delayStop && delayStop.props.title);
+delayStop.props.onClick();
+await settle();
+check("the delayed stop asks the host for a delay", rpcCalls.some((call) => call.method === "stop" && call.payload && call.payload.delayMs === 30000), JSON.stringify(rpcCalls.filter((c) => c.method === "stop")));
+
+// --- a pending stop can be cancelled ---------------------------------------
+server.scheduledStop = { dueAt: "2026-12-03T10:55:00.000Z", mode: "delay", waitForIdle: false, force: false, trigger: "manual" };
+await refresh();
+card = render();
+check("a scheduled stop is shown as a row", textOf(card).includes("定时关闭"), textOf(card));
+const cancelScheduled = findByText(card, "取消定时关闭");
+check("a scheduled stop can be cancelled", cancelScheduled !== null, textOf(card));
+cancelScheduled.props.onClick();
+await settle();
+check("cancelling asks the host", rpcCalls.some((call) => call.method === "cancel-stop"), JSON.stringify(rpcCalls.map((c) => c.method)));
+server.scheduledStop = null;
+await refresh();
+
+// --- the diagnosis banner names the cause ----------------------------------
+server.history = {
+	entries: [],
+	lastRestart: { id: "h1", action: "restart", outcome: "failed", detail: "node-missing", updateFailed: false },
+	failureStreak: 2,
+	diagnosis: { code: "launch-path-changed", message: "the recorded node binary or harness entry no longer exists", hint: "reinstall" }
+};
+await refresh();
+card = render();
+check("a failed restart is reported as a row", textOf(card).includes("上次重启"), textOf(card));
+check("a failed restart is labelled", textOf(card).includes("失败"), textOf(card));
+check("the diagnosis names the cause", textOf(card).includes("记录的 node 或入口路径已不存在"), textOf(card));
+check("a repeated failure shows the streak", textOf(card).includes("2"), textOf(card));
+server.history = null;
+await refresh();
+render();
+check("a healthy history hides the banner", textOf(render()).includes("上次重启") === false, textOf(render()));
+
+// --- a restart reports the view to come back to ----------------------------
+windowStub.location = { pathname: "/settings", search: "?token=old&tab=2", hash: "#top" };
+await refresh();
+card = render();
+findByText(card, "重启服务").props.onClick();
+card = render();
+findByText(card, "确认重启").props.onClick();
+await settle();
+const restartCall = rpcCalls.filter((call) => call.method === "restart").pop();
+check("a restart reports the current view", restartCall !== undefined && restartCall.payload && restartCall.payload.returnTo === "/settings?tab=2#top", restartCall && restartCall.payload);
+check("a restart never reports the token", restartCall !== undefined && !String(restartCall.payload.returnTo).includes("token"), restartCall && restartCall.payload);
+delete windowStub.location;
 await refresh();
 render();
 

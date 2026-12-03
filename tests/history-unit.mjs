@@ -1,0 +1,172 @@
+/**
+ * Unit tests for restart history and failure diagnosis.
+ *
+ * The history is what turns "I clicked restart and nothing happened" into a
+ * named cause, so every branch that produces a diagnosis is exercised here:
+ * a finished helper, an aborted helper with each stable code, a crashed helper,
+ * a missing log, a failed update, and a stuck old process.
+ */
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// history.js resolves its state directory from LOCALAPPDATA on every call, so
+// pointing it at a temp dir keeps the developer's real history untouched.
+const root = mkdtempSync(join(tmpdir(), "dsc-history-"));
+process.env.LOCALAPPDATA = root;
+
+const { diagnose, patchEntry, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
+	await import("../lib/history.js");
+
+const failures = [];
+function check(label, condition, detail) {
+	if (!condition) failures.push(label + (detail === undefined ? "" : " -> " + JSON.stringify(detail)));
+}
+
+check("state dir follows LOCALAPPDATA", stateDir() === join(root, "dsh-service-panel"), stateDir());
+
+function reset() {
+	rmSync(join(root, "dsh-service-panel"), { recursive: true, force: true });
+	mkdirSync(join(root, "dsh-service-panel"), { recursive: true });
+}
+
+function writeLog(name, lines) {
+	const dir = join(root, "dsh-service-panel");
+	mkdirSync(dir, { recursive: true });
+	const path = join(dir, name);
+	writeFileSync(path, lines.map((line) => (line.startsWith("[") ? line : "[" + new Date().toISOString() + "] " + line)).join("\n") + "\n", "utf8");
+	return path;
+}
+
+// --- an empty history ---------------------------------------------------------
+reset();
+check("missing history reads as empty", readHistory().entries.length === 0, readHistory());
+
+// --- a corrupt history is not fatal ------------------------------------------
+writeFileSync(join(root, "dsh-service-panel", "history.json"), "{not json", "utf8");
+check("corrupt history reads as empty", readHistory().entries.length === 0, readHistory());
+
+// --- record then settle a successful restart ---------------------------------
+reset();
+const logOk = writeLog("ok.log", ["helper started for pid 1 on port 18082", "relaunched pid 2", "browser opened at http://127.0.0.1:18082/?token=x", "helper finished"]);
+// The log is written first, so the entry must start strictly earlier for the
+// duration to be measurable rather than a same-millisecond tie.
+const okEntry = recordEntry({ id: "r1", at: new Date(Date.now() - 5000).toISOString(), action: "restart", trigger: "manual", ok: true, log: logOk });
+check("recorded entry is stored", readHistory().entries.length === 1, readHistory());
+check("recordEntry returns the entry", okEntry.id === "r1", okEntry);
+
+let summary = summarizeHistory();
+check("finished helper settles as relaunched", summary.lastRestart.outcome === "relaunched", summary.lastRestart);
+check("a success carries no diagnosis", summary.diagnosis === null, summary.diagnosis);
+check("a success leaves no failure streak", summary.failureStreak === 0, summary.failureStreak);
+check("a settled entry records its duration", typeof summary.lastRestart.durationMs === "number" && summary.lastRestart.durationMs >= 0, summary.lastRestart.durationMs);
+
+// --- an aborted helper is diagnosed from its stable code ---------------------
+reset();
+const logAbort = writeLog("abort.log", ["helper started for pid 1 on port 18082", "aborted: [node-missing] node binary is missing: /nope"]);
+recordEntry({ id: "r2", at: new Date().toISOString(), action: "restart", trigger: "manual", ok: true, log: logAbort });
+summary = summarizeHistory();
+check("aborted helper settles as failed", summary.lastRestart.outcome === "failed", summary.lastRestart);
+check("the abort code is kept as the detail", summary.lastRestart.detail === "node-missing", summary.lastRestart.detail);
+check("a launch path change is diagnosed", summary.diagnosis !== null && summary.diagnosis.code === "launch-path-changed", summary.diagnosis);
+check("the diagnosis carries a hint", typeof summary.diagnosis.hint === "string" && summary.diagnosis.hint.length > 0, summary.diagnosis);
+check("one failure is not yet a streak", summary.failureStreak === 1, summary.failureStreak);
+
+// --- every stable abort code maps to a distinct diagnosis -------------------
+const codeMap = {
+	"stop-failed": "old-process-stuck",
+	"node-missing": "launch-path-changed",
+	"entry-missing": "launch-path-changed",
+	"args-missing": "launch-path-changed",
+	"cwd-missing": "working-directory-missing",
+	"relaunch-failed": "relaunch-failed"
+};
+for (const [code, expected] of Object.entries(codeMap)) {
+	check("abort code " + code + " diagnoses as " + expected, diagnose({ detail: code }).code === expected, diagnose({ detail: code }));
+}
+
+// --- a crashed helper, a missing log, and a failed update --------------------
+check("a crashed helper is a relaunch failure", diagnose({ detail: "helper-crashed" }).code === "relaunch-failed", diagnose({ detail: "helper-crashed" }));
+check("a missing log is an unknown outcome", diagnose({ detail: "log-missing" }).code === "outcome-unknown", diagnose({ detail: "log-missing" }));
+check("a half written log is an unknown outcome", diagnose({ detail: "log-incomplete" }).code === "outcome-unknown", diagnose({ detail: "log-incomplete" }));
+check("a failed update outranks the launch diagnosis", diagnose({ detail: "node-missing", updateFailed: true }).code === "update-failed", diagnose({ detail: "node-missing", updateFailed: true }));
+check("an unexplained failure still gets a diagnosis", diagnose({ detail: null }).code === "restart-failed", diagnose({ detail: null }));
+check("no entry means no diagnosis", diagnose(null) === null, diagnose(null));
+
+// --- a crash is detected, not just an abort ---------------------------------
+reset();
+const logCrash = writeLog("crash.log", ["helper started for pid 1 on port 18082", "helper crashed: spawn ENOENT"]);
+recordEntry({ id: "r3", at: new Date().toISOString(), action: "restart", ok: true, log: logCrash });
+summary = summarizeHistory();
+check("a crashed helper settles as failed", summary.lastRestart.outcome === "failed", summary.lastRestart);
+check("a crash is reported as helper-crashed", summary.lastRestart.detail === "helper-crashed", summary.lastRestart.detail);
+
+// --- a log that never finished ----------------------------------------------
+reset();
+const logPartial = writeLog("partial.log", ["helper started for pid 1 on port 18082", "old process 1 is gone after 900ms"]);
+recordEntry({ id: "r4", at: new Date().toISOString(), action: "restart", ok: true, log: logPartial });
+summary = summarizeHistory();
+check("a half written log settles as unknown", summary.lastRestart.outcome === "unknown", summary.lastRestart);
+check("a half written log explains itself", summary.lastRestart.detail === "log-incomplete", summary.lastRestart.detail);
+
+// --- a missing log -----------------------------------------------------------
+reset();
+recordEntry({ id: "r5", at: new Date().toISOString(), action: "restart", ok: true, log: join(root, "dsh-service-panel", "absent.log") });
+summary = summarizeHistory();
+check("a missing log settles as unknown", summary.lastRestart.outcome === "unknown", summary.lastRestart);
+check("a missing log is named", summary.lastRestart.detail === "log-missing", summary.lastRestart.detail);
+
+// --- an update failure is flagged on the entry ------------------------------
+reset();
+const logUpdate = writeLog("update.log", ["helper started for pid 1 on port 18082", "installing @deepseek-ai/dsh@9.9.9", "update failed (code 1): boom", "aborted: [relaunch-failed] relaunch failed: boom"]);
+recordEntry({ id: "r6", at: new Date().toISOString(), action: "restart", ok: true, update: "9.9.9", log: logUpdate });
+summary = summarizeHistory();
+check("an update failure is recorded on the entry", summary.lastRestart.updateFailed === true, summary.lastRestart);
+check("an update failure wins the diagnosis", summary.diagnosis.code === "update-failed", summary.diagnosis);
+
+// --- a stop settles as stopped ----------------------------------------------
+reset();
+recordEntry({ id: "s1", at: new Date().toISOString(), action: "stop", trigger: "manual", ok: true });
+summary = summarizeHistory();
+check("a stop settles as stopped", summary.entries[0].outcome === "stopped", summary.entries[0]);
+check("a stop is not a restart", summary.lastRestart === null, summary.lastRestart);
+
+// --- patchEntry marks a cancelled schedule ----------------------------------
+reset();
+recordEntry({ id: "s2", at: new Date().toISOString(), action: "stop", ok: true, mode: "delay", dueAt: new Date().toISOString() });
+const patched = patchEntry("s2", { outcome: "cancelled", detail: null });
+check("patchEntry finds the entry", patched !== null && patched.outcome === "cancelled", patched);
+check("patchEntry persists", readHistory().entries[0].outcome === "cancelled", readHistory().entries[0]);
+check("patching an unknown id changes nothing", patchEntry("nope", { outcome: "cancelled" }) === null);
+
+// --- a failure streak needs consecutive failures ----------------------------
+reset();
+const logFail = writeLog("fail.log", ["helper started for pid 1 on port 18082", "aborted: [stop-failed] could not stop pid 1"]);
+for (const id of ["f1", "f2", "f3"]) {
+	recordEntry({ id: id, at: new Date().toISOString(), action: "restart", ok: true, log: logFail });
+}
+summary = summarizeHistory();
+check("three failures in a row are a streak", summary.failureStreak === 3, summary.failureStreak);
+check("a streak still shows the diagnosis", summary.diagnosis !== null && summary.diagnosis.code === "old-process-stuck", summary.diagnosis);
+
+// --- the public projection never leaks internal fields ----------------------
+const entryKeys = Object.keys(summary.entries[0]).sort();
+const allowed = ["id", "at", "action", "trigger", "ok", "errorCode", "outcome", "detail", "settledAt", "durationMs", "port", "version", "update", "returnTo", "dueAt", "log", "updateFailed"].sort();
+check("the projection is a whitelist", entryKeys.join(",") === allowed.join(","), entryKeys);
+
+// --- newest first, capped ----------------------------------------------------
+reset();
+for (let index = 0; index < 14; index += 1) {
+	recordEntry({ id: "e" + index, at: new Date(Date.now() + index).toISOString(), action: "stop", ok: true });
+}
+summary = summarizeHistory();
+check("the projection is capped at ten", summary.entries.length === 10, summary.entries.length);
+check("the projection is newest first", summary.entries[0].id === "e13", summary.entries[0].id);
+
+rmSync(root, { recursive: true, force: true });
+
+if (failures.length > 0) {
+	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
+	process.exit(1);
+}
+console.log("history unit: OK");

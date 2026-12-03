@@ -49,7 +49,7 @@ npm login --registry https://registry.npmjs.org --auth-type web
 期间可以直接发布：
 
 ```bash
-cd "C:/Users/zhifei/Desktop/DeepSeek Harness/dsh-service-control"
+cd <本仓库目录>
 npm publish --registry https://registry.npmjs.org --access public
 ```
 
@@ -68,7 +68,6 @@ npm publish --registry https://registry.npmjs.org --access public
 然后：
 
 ```bash
-cd "C:/Users/zhifei/Desktop/DeepSeek Harness/dsh-service-control"
 NPM_TOKEN=npm_xxxxxxxx ./scripts/publish.sh
 ```
 

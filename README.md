@@ -2,16 +2,64 @@
 
 给 DeepSeek Harness Web 面板加一个服务控制图标：一键**重启**、**关闭**服务，并**检查 / 安装 harness 更新**。
 
+默认带**安全闸**：有会话或后台任务在跑时，重启与关闭会被**直接拒绝**（不是弹窗让你自己判断），
+关闭还支持**延迟**与**等空闲**，每次重启都会记进历史，失败时直接告诉你原因。
+
 ## 界面
 
 右下角、紧挨「检查更新」胶囊的左边，是一个电源图标（悬浮显示状态与提示，不占空间）：
 
 - 鼠标悬停：显示服务状态、端口；有新版本时提示「可更新到 x.y.z」
 - 点击：展开面板，显示状态 / 端口 / PID / 已运行时长 / 版本 / 最新版本
-- **重启服务**：退出当前进程，由 detached 助手用完全相同的命令行重新拉起 dsh，等服务起来后自动用新的 token URL 打开浏览器
+- **重启服务**：退出当前进程，由 detached 助手用完全相同的命令行重新拉起 dsh，等服务起来后自动用新的 token URL 打开浏览器，并**回到你原来那个页面**
 - **关闭服务**：只退出，不重新拉起
 - **检查更新**：执行 `npm view @deepseek-ai/dsh@latest version`，与当前安装版本比对
 - **更新到 x.y.z**（有更新时出现）：旧进程退出后由助手执行 `npm install -g @deepseek-ai/dsh@x.y.z`，再拉起服务
+
+### 安全检查（默认开启）
+
+只要还有会话在跑或后台任务没收尾，**重启和关闭都会被拒绝**，面板直接把在跑的东西列出来：
+
+- 检测来源：`ctx.agents` 里 `status === "running"` 的会话，`ctx.jobs` 里 `running` / `stopping` 的任务
+- 两个服务都是**可选依赖**（走 `ctx.reflect.get` 读取），宿主没提供时插件照常加载，只是不做拦截
+- 被拒绝时返回 `error.code === "active-work"`，附带在跑的会话 / 任务清单和两条出路
+- 想强行继续：用「**仍然重启** / **仍然关闭**」（即 `force: true`），这次操作会作为 `forced` 记进历史
+- 关掉闸门：插件配置写 `safety: false`
+
+### 定时关闭
+
+确认关闭那一步除了「确认关闭」还有两个更温和的选择：
+
+- **30 秒后关闭**（`delayMs: 30000`）：立刻回执，30 秒后进程才退出，留给后台任务收尾和浏览器存状态
+- **等空闲后关闭**（`waitForIdle: true`）：轮询活跃任务，一旦空闲立刻退出；超过 `idleTimeoutMs`（默认 5 分钟）还有任务在跑就**取消这次关闭**并说明原因，绝不硬杀
+- 定时期间面板显示「定时关闭」和到点时间，可以「取消定时关闭」（`cancel-stop`）
+
+### 重启历史与失败诊断
+
+每次重启 / 关闭都记一条（触发方式、模式、端口、版本、耗时、结果），写在
+`%LOCALAPPDATA%\dsh-service-panel\history.json`，新进程启动时**结算**上一条：
+
+| 日志里的痕迹 | 结论 | 面板提示 |
+| --- | --- | --- |
+| `helper finished` | 已完成 | 上次重启：已完成 |
+| `aborted: [stop-failed]` | 旧进程没退 | 旧进程没有释放端口 |
+| `aborted: [node-missing]` 等 | 启动路径变了 | 记录的 node / 入口已不存在 |
+| `aborted: [cwd-missing]` | 目录没了 | 记录的启动目录已不存在 |
+| `update failed` | 更新没装上 | 先手动 `npm install` 再重启 |
+| 日志缺失 / 半截 | 无法判断 | 重启没留下可用日志 |
+
+连续失败会在面板上带出次数，宿主启动时也会 `logger.warn` 一条，避免"点了没反应"。
+
+### 重启后回到原页面
+
+重启时浏览器半会把当前视图（`pathname` + 去掉 token 的 query + hash）随请求上报，宿主写进重启计划，
+助手用**新进程打印的新 token** 拼回同一个视图再打开。token 永远来自新进程，不会沿用旧的。
+
+### 最小权限
+
+插件只操作自己：`process.pid`、`process.execPath`、`process.argv`，以及自己状态目录下的计划和日志。
+**不扫描进程表、不枚举端口、不碰任何其它进程**；需要停旧进程时，只对计划里记录的那一个 PID 调用
+`taskkill /PID <pid> /F`（不加 `/T`，因为助手本身是它的子进程）。
 
 ### 收起面板
 
@@ -37,7 +85,9 @@
 
 | 部分 | 文件 | 说明 |
 | --- | --- | --- |
-| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / restart / stop），用 `ctx.effect` 随插件卸载注销 |
+| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / restart / stop / cancel-stop），用 `ctx.effect` 随插件卸载注销 |
+| 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
+| 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射 |
 | 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
 | 浏览器半 | lib/client.js | 注册到 `shell.overlay`，同源 POST，靠浏览器 cookie 鉴权，不碰 token |
 
@@ -49,6 +99,9 @@
   因此助手以「端口不再应答」为唯一判据。
 - **不用 `taskkill /T`**：助手自身是旧进程的子进程，树杀会把它一起杀掉，就没人重启了。
 - **更新放在退出之后**：Windows 上运行中的进程会锁住文件，npm 必须先等旧进程退出。
+- **拒绝比确认更安全**：有任务在跑时不是"再问你一次"，而是**直接拒绝**并给出 `force` 这条明路；
+  用户真要打断，得自己多按一次「仍然重启」。
+- **定时关闭不硬杀**：等空闲超时就**取消**，不做"到点强行杀进程"这种会丢数据的事。
 
 重启后进程 token 会变、旧 cookie 失效，所以助手从新进程输出里抓 `dsh web:` 那一行（带 token），
 再用系统默认浏览器打开。
@@ -74,8 +127,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.2.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.2.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.3.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.3.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -83,15 +136,18 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（client / helper / host / ui / version）
+node tests/run-all.mjs                                  # 离线全套（8 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
 | 套件 | 覆盖 |
 | --- | --- |
 | `client-smoke.mjs` | 收起/展开渲染、减号图标、点击外部收起、中英双语文案 |
-| `ui-behavior.mjs` | Esc 收起、触摸外部收起、重启/关闭二次确认与取消、运行时长格式、离线态、按钮配色规则、中英字典键位对齐 |
-| `helper-smoke.mjs` | 重启 helper 的三种场景（正常退出、顽固进程、更新失败） |
+| `ui-behavior.mjs` | Esc / 触摸收起、二次确认与取消、运行时长、离线态、**安全闸拦截与强行继续**、**延迟与等空闲关闭**、**取消定时关闭**、**失败诊断与连续失败**、**上报当前视图**、按钮配色、字典键位对齐 |
+| `activity-unit.mjs` | 活跃探测：running agent / running·stopping job 计入，completed 与 idle 不计，服务缺失时不拦 |
+| `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限 |
+| `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
+| `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**） |
 | `host-smoke.mjs` | HTTP 门禁：方法、body 上限、畸形 JSON、401/403、未知端点、更新检查失败路径 |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
