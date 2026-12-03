@@ -61,6 +61,20 @@
 **不扫描进程表、不枚举端口、不碰任何其它进程**；需要停旧进程时，只对计划里记录的那一个 PID 调用
 `taskkill /PID <pid> /F`（不加 `/T`，因为助手本身是它的子进程）。
 
+### 设置页
+
+宿主 Settings 里会多出一页「服务控制」，三项设置：
+
+| 设置 | 存在哪 | 说明 |
+| --- | --- | --- |
+| **开机自启动** | 宿主 | 勾上后写入 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\dsh-service-panel.cmd`，内容就是当前这条启动命令；关掉即删除该文件 |
+| **重启页面倒计时** | 浏览器 | 重启成功后本页保留的秒数（1–30，默认 5），到点卡片转为「服务已重启」 |
+| **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一 |
+
+- 开机自启动**只碰这一个 .cmd 文件**：不写注册表、不建计划任务、不扫进程；非 Windows 平台直接显示「当前平台不支持」
+- 倒计时与图标存在 `localStorage`，只影响当前浏览器，不落宿主
+- 写入失败（比如启动文件夹不可写）会在设置页就地说明原因，开关保持原状
+
 ### 收起面板
 
 三种方式都能把面板收起来，回到只显示图标的状态：
@@ -89,7 +103,8 @@
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射 |
 | 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
-| 浏览器半 | lib/client.js | 注册到 `shell.overlay`，同源 POST，靠浏览器 cookie 鉴权，不碰 token |
+| 浏览器半 | lib/client.js | 注册到 `shell.overlay`（右下角按钮）与 `settings.section`（设置页），同源 POST，靠浏览器 cookie 鉴权，不碰 token |
+| 开机自启动 | lib/autostart.js | 只读写启动文件夹里的一个 `dsh-service-panel.cmd`，内容取自当前进程的真实命令行 |
 
 几个关键设计：
 
@@ -136,7 +151,7 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（8 个套件）
+node tests/run-all.mjs                                  # 离线全套（9 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
@@ -149,6 +164,7 @@ node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端�
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
 | `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**） |
 | `host-smoke.mjs` | HTTP 门禁：方法、body 上限、畸形 JSON、401/403、未知端点、更新检查失败路径 |
+| `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页三项偏好的读写与失败提示 |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 

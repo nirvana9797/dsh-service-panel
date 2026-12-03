@@ -1,0 +1,428 @@
+/**
+ * Settings suite: the autostart shortcut module, the host endpoint that drives
+ * it, and the settings page the browser half contributes.
+ *
+ * Autostart is the only preference that leaves the browser, so it is tested at
+ * the boundary that matters: a temp APPDATA directory stands in for the real
+ * Startup folder, and the assertions are on the one file the plugin owns. The
+ * settings page is rendered through the same stubbed loader the other client
+ * suites use, with a localStorage stub so preferences actually persist.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const failures = [];
+function check(name, condition, detail) {
+	if (!condition) failures.push(name + (detail === undefined ? "" : " -> " + String(detail)));
+}
+
+// --- the autostart shortcut module ------------------------------------------
+const { buildCommand, readAutostart, writeAutostart, autostartPath } = await import("../lib/autostart.js");
+
+const root = mkdtempSync(join(tmpdir(), "dsc-settings-"));
+process.env.APPDATA = root;
+const windows = process.platform === "win32";
+
+const empty = readAutostart();
+check("a missing shortcut reads as off", empty.enabled === false, JSON.stringify(empty));
+check("autostart support follows the platform", empty.supported === windows, JSON.stringify(empty));
+
+if (windows) {
+	const path = autostartPath();
+	check("the shortcut lives in the Startup folder", typeof path === "string" && path.endsWith(join("Programs", "Startup", "dsh-service-panel.cmd")), path);
+
+	const launch = { node: "C:\\Program Files\\node.exe", args: ["C:\\dsh\\bin.js", "web"], cwd: "C:\\work dir" };
+	const command = buildCommand(launch);
+	check("the shortcut disables echo", command.startsWith("@echo off\r\n"), command);
+	check("the shortcut restores the working directory", command.includes('cd /d "C:\\work dir"'), command);
+	check("the shortcut quotes the node binary", command.includes('"C:\\Program Files\\node.exe"'), command);
+	check("the shortcut repeats every argument", command.includes('"C:\\dsh\\bin.js" "web"'), command);
+	check("the shortcut uses cmd line endings", command.endsWith("\r\n"), JSON.stringify(command.slice(-4)));
+
+	const on = writeAutostart(true, launch);
+	check("enabling writes the shortcut", existsSync(path), path);
+	check("enabling reports the new state", on.enabled === true && on.supported === true, JSON.stringify(on));
+	check("the stored command is readable", typeof on.command === "string" && on.command.includes("bin.js"), on.command);
+	check("the file holds exactly the built command", readFileSync(path, "utf8") === command, "content differs");
+
+	const off = writeAutostart(false, launch);
+	check("disabling deletes the shortcut", existsSync(path) === false, path);
+	check("disabling reports the new state", off.enabled === false, JSON.stringify(off));
+	check("disabling twice is harmless", writeAutostart(false, launch).enabled === false, "second disable");
+
+	let refused = 0;
+	const refuse = (fn) => {
+		try {
+			fn();
+		} catch (error) {
+			refused += 1;
+		}
+	};
+	refuse(() => buildCommand({ args: ["x"], cwd: root }));
+	refuse(() => buildCommand({ node: "node", args: [], cwd: root }));
+	refuse(() => buildCommand({ node: "node", args: ['a"b'], cwd: root }));
+	refuse(() => buildCommand({ node: "node", args: ["x"], cwd: 'a"b' }));
+	refuse(() => buildCommand({ node: "node", args: ["x".repeat(5000)], cwd: root }));
+	check("unusable launch commands are refused", refused === 5, refused);
+} else {
+	let threw = false;
+	try {
+		writeAutostart(true, { node: "node", args: ["x"], cwd: root });
+	} catch (error) {
+		threw = true;
+	}
+	check("autostart refuses non-Windows hosts", threw === true, threw);
+}
+
+// --- the host endpoint that drives it --------------------------------------
+const { apply } = await import("../lib/index.js");
+let handler = null;
+const logs = [];
+apply({
+	logger() {
+		return { info: (...args) => logs.push(args.join(" ")), warn: () => {}, error: () => {} };
+	},
+	webServer: {
+		getOrigin: () => "http://127.0.0.1:18099",
+		register(spec) {
+			handler = spec.handler;
+			return () => {};
+		}
+	},
+	connection: { requestRejection: () => undefined },
+	effect(fn) {
+		fn();
+	}
+}, {});
+
+function makeRequest(method, url, body) {
+	const req = new EventEmitter();
+	req.method = method;
+	req.url = url;
+	req.destroyed = false;
+	req.destroy = () => { req.destroyed = true; };
+	setImmediate(() => {
+		if (req.destroyed) return;
+		if (body !== undefined) req.emit("data", Buffer.from(body, "utf8"));
+		req.emit("end");
+	});
+	return req;
+}
+
+function makeResponse() {
+	return {
+		statusCode: null,
+		headers: null,
+		body: "",
+		writeHead(code, headers) {
+			this.statusCode = code;
+			this.headers = headers || {};
+			return this;
+		},
+		end(chunk) {
+			if (chunk !== undefined) this.body += String(chunk);
+		}
+	};
+}
+
+async function call(endpoint, payload) {
+	const body = JSON.stringify({ type: "client-request", rpcId: "r1", method: endpoint, payload: payload || {} });
+	const res = makeResponse();
+	await handler(makeRequest("POST", "/dsh-service-panel/" + endpoint, body), res);
+	return JSON.parse(res.body).result;
+}
+
+const beforeStatus = await call("status");
+check("status always reports autostart", beforeStatus.ok === true && beforeStatus.status.autostart !== undefined, JSON.stringify(beforeStatus));
+check("status autostart starts off", beforeStatus.status.autostart.enabled === false, JSON.stringify(beforeStatus.status.autostart));
+
+const enabled = await call("set-autostart", { enabled: true });
+check("the host turns autostart on", enabled.ok === true && enabled.action === "set-autostart", JSON.stringify(enabled));
+if (windows) {
+	check("the host writes the shortcut", enabled.ok === true && enabled.autostart.enabled === true, JSON.stringify(enabled));
+	check("the host reports the shortcut path", typeof enabled.autostart.path === "string" && enabled.autostart.path.includes("dsh-service-panel.cmd"), JSON.stringify(enabled.autostart));
+	check("the host repeats its own command line", typeof enabled.autostart.command === "string" && enabled.autostart.command.includes(process.argv[1] || "node"), enabled.autostart.command);
+	const afterStatus = await call("status");
+	check("status sees the new state", afterStatus.status.autostart.enabled === true, JSON.stringify(afterStatus.status.autostart));
+	check("autostart is logged", logs.some((line) => line.includes("autostart") && line.includes("enabled")), logs.join(" | "));
+}
+
+const disabled = await call("set-autostart", { enabled: false });
+check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
+if (windows) check("the host deletes the shortcut", existsSync(autostartPath()) === false, autostartPath());
+
+// --- the settings page ------------------------------------------------------
+const code = readFileSync(join(here, "..", "lib", "client.js"), "utf8");
+
+let entry = null;
+const styleTags = [];
+const documentStub = {
+	documentElement: { lang: "zh-CN" },
+	querySelector(selector) {
+		return styleTags.find((tag) => "style[data-plugin-css=" + JSON.stringify(tag.dataset.pluginCss) + "]" === selector) || null;
+	},
+	createElement() {
+		return { dataset: {}, textContent: "" };
+	},
+	head: { appendChild(tag) { styleTags.push(tag); } },
+	addEventListener() {},
+	removeEventListener() {}
+};
+const windowStub = {
+	__ModuleLoader__: { load(registered) { entry = registered; } },
+	addEventListener() {},
+	removeEventListener() {},
+	innerWidth: 1440,
+	innerHeight: 900
+};
+
+/** A working localStorage so a preference survives the re-render. */
+const store = new Map();
+globalThis.localStorage = {
+	getItem(key) {
+		return store.has(key) ? store.get(key) : null;
+	},
+	setItem(key, value) {
+		store.set(key, String(value));
+	},
+	removeItem(key) {
+		store.delete(key);
+	}
+};
+
+/** Each component keeps its own hook slots; two surfaces share one file. */
+const hookStores = new Map();
+let hooks = [];
+let hookIndex = 0;
+let effectCleanups = [];
+function createElement(type, props, ...children) {
+	const flat = [];
+	for (const child of children) {
+		if (Array.isArray(child)) flat.push(...child);
+		else if (child !== null && child !== undefined && child !== false) flat.push(child);
+	}
+	return { type, props: props === null || props === undefined ? {} : props, children: flat };
+}
+const react = {
+	createElement,
+	useState(initial) {
+		const slot = hookIndex++;
+		if (hooks[slot] === undefined) hooks[slot] = { value: initial };
+		const current = hooks[slot];
+		return [current.value, function setValue(next) { current.value = next; }];
+	},
+	useEffect(effect) {
+		const cleanup = effect();
+		if (typeof cleanup === "function") effectCleanups.push(cleanup);
+	},
+	useRef(initial) {
+		const slot = hookIndex++;
+		if (hooks[slot] === undefined) hooks[slot] = { value: { current: initial } };
+		return hooks[slot].value;
+	},
+	useCallback(fn) {
+		return fn;
+	}
+};
+
+const rpcCalls = [];
+const fetchStub = async function (url, init) {
+	const body = JSON.parse(init.body);
+	rpcCalls.push({ method: body.method, payload: body.payload });
+	let result;
+	if (body.method === "set-autostart") {
+		result = {
+			ok: true,
+			action: "set-autostart",
+			autostart: { supported: true, enabled: body.payload.enabled === true, path: "C:/Startup/dsh-service-panel.cmd", command: '"node" "dsh" "web"' }
+		};
+	} else {
+		result = {
+			ok: true,
+			status: {
+				pid: 4242,
+				port: 18082,
+				origin: "http://127.0.0.1:18082",
+				version: "0.3.0",
+				node: "26.13.1",
+				uptimeSec: 60,
+				platform: "win32",
+				cwd: "C:/work",
+				profile: "web",
+				argv: [],
+				pending: null,
+				autostart: { supported: true, enabled: false, path: "C:/Startup/dsh-service-panel.cmd", command: null }
+			}
+		};
+	}
+	return { ok: true, json: async () => ({ type: "server-response", rpcId: body.rpcId, result }) };
+};
+
+new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid" }, fetchStub);
+const api = entry.factory((name) => {
+	if (name === "react") return react;
+	throw new Error("unexpected require: " + name);
+});
+
+let Panel = null;
+let Settings = null;
+api.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			if (options.name === "settings.section") Settings = component;
+			else Panel = component;
+			return () => {};
+		}
+	}
+});
+check("both surfaces are registered", typeof Panel === "function" && typeof Settings === "function", typeof Panel + "/" + typeof Settings);
+
+function render(component) {
+	for (const cleanup of effectCleanups) cleanup();
+	effectCleanups = [];
+	if (!hookStores.has(component)) hookStores.set(component, []);
+	hooks = hookStores.get(component);
+	hookIndex = 0;
+	return component();
+}
+function walk(node, visit) {
+	if (node === null || node === undefined) return;
+	if (typeof node !== "object") {
+		visit(node);
+		return;
+	}
+	visit(node);
+	for (const child of node.children || []) walk(child, visit);
+}
+function textOf(node) {
+	let text = "";
+	walk(node, (item) => {
+		if (typeof item === "string") text += item;
+	});
+	return text;
+}
+function findAll(node, predicate) {
+	const found = [];
+	walk(node, (item) => {
+		if (item && item.props && predicate(item)) found.push(item);
+	});
+	return found;
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+const byClass = (node, className) => findAll(node, (item) => typeof item.props.className === "string" && item.props.className.split(/\s+/).includes(className));
+const buttonWithText = (node, text) => findAll(node, (item) => item.type === "button" && textOf(item) === text)[0] || null;
+
+render(Settings);
+await settle();
+let settings = render(Settings);
+
+check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
+check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
+check("the settings page has three rows", byClass(settings, "dsc-set-row").length === 3, byClass(settings, "dsc-set-row").length);
+check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
+check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
+check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
+
+const toggle = byClass(settings, "dsc-toggle")[0];
+check("autostart is a toggle", toggle !== undefined && toggle.type === "button", toggle && toggle.type);
+check("autostart starts off", toggle !== undefined && textOf(toggle) === "已关闭", toggle && textOf(toggle));
+check("the toggle reflects the state", toggle !== undefined && toggle.props["data-on"] === "false", toggle && toggle.props["data-on"]);
+
+toggle.props.onClick();
+await settle();
+settings = render(Settings);
+const onToggle = byClass(settings, "dsc-toggle")[0];
+check("the toggle asks the host", rpcCalls.some((item) => item.method === "set-autostart" && item.payload.enabled === true), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("the toggle turns on", onToggle !== undefined && textOf(onToggle) === "已开启", onToggle && textOf(onToggle));
+check("the toggle is painted on", onToggle !== undefined && onToggle.props["data-on"] === "true", onToggle && onToggle.props["data-on"]);
+
+const number = byClass(settings, "dsc-num")[0];
+check("the countdown is a number input", number !== undefined && number.type === "input" && number.props.type === "number", number && number.type);
+check("the countdown starts at five seconds", number !== undefined && number.props.value === "5", number && number.props.value);
+check("the countdown is bounded", number !== undefined && number.props.min === 1 && number.props.max === 30, number && number.props.min + "-" + number.props.max);
+
+number.props.onChange({ target: { value: "99" } });
+settings = render(Settings);
+check("an oversized countdown is clamped", byClass(settings, "dsc-num")[0].props.value === "30", byClass(settings, "dsc-num")[0].props.value);
+check("the clamped countdown is stored", store.get("dsh-service-panel/prefs").includes('"closeSeconds":30'), store.get("dsh-service-panel/prefs"));
+
+byClass(settings, "dsc-num")[0].props.onChange({ target: { value: "abc" } });
+settings = render(Settings);
+check("a non-numeric countdown falls back", byClass(settings, "dsc-num")[0].props.value === "5", byClass(settings, "dsc-num")[0].props.value);
+
+const chips = byClass(settings, "dsc-chip");
+check("every glyph is offered", chips.length === 3, chips.length);
+check("the glyph chips are labelled", chips.map(textOf).join(",") === "电源,重启,停止", chips.map(textOf).join(","));
+check("the current glyph is marked", chips[0].props["data-active"] === "true", chips[0].props["data-active"]);
+
+chips[1].props.onClick();
+settings = render(Settings);
+check("picking a glyph marks it", byClass(settings, "dsc-chip")[1].props["data-active"] === "true", byClass(settings, "dsc-chip")[1].props["data-active"]);
+check("only one glyph is marked", byClass(settings, "dsc-chip").filter((chip) => chip.props["data-active"] === "true").length === 1, "marks");
+
+// The collapsed panel reads the same preference, so the corner icon changes.
+render(Panel);
+await settle();
+const collapsed = render(Panel);
+const iconButton = byClass(collapsed, "dsc-icon")[0];
+check("the panel is collapsed", iconButton !== undefined, collapsed && collapsed.type);
+// The glyph is a component, so it is invoked the way the renderer would.
+const glyph = iconButton.children[0];
+const drawn = typeof glyph === "function" ? glyph() : glyph.type();
+let paths = [];
+walk(drawn, (item) => {
+	if (item && item.type === "path" && item.props && typeof item.props.d === "string") paths.push(item.props.d);
+});
+check("the corner icon follows the preference", paths.some((d) => d.includes("M3.5 12")), JSON.stringify(paths));
+
+// A host that refuses the write is reported instead of swallowed.
+const failing = async function (url, init) {
+	const body = JSON.parse(init.body);
+	if (body.method === "set-autostart") {
+		return { ok: true, json: async () => ({ type: "server-response", rpcId: body.rpcId, result: { ok: false, error: { code: "autostart-failed", message: "could not change autostart: denied" } } }) };
+	}
+	return fetchStub(url, init);
+};
+store.clear();
+let second = null;
+new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid-2" }, failing);
+const api2 = entry.factory((name) => {
+	if (name === "react") return react;
+	throw new Error("unexpected require: " + name);
+});
+api2.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			if (options.name === "settings.section") second = component;
+			return () => {};
+		}
+	}
+});
+render(second);
+await settle();
+let failingSettings = render(second);
+byClass(failingSettings, "dsc-toggle")[0].props.onClick();
+await settle();
+failingSettings = render(second);
+check("a refused write is explained", textOf(failingSettings).includes("无法修改开机自启动"), textOf(failingSettings));
+check("the refusal names the cause", textOf(failingSettings).includes("denied"), textOf(failingSettings));
+check("a refusal leaves the toggle off", textOf(byClass(failingSettings, "dsc-toggle")[0]) === "已关闭", textOf(byClass(failingSettings, "dsc-toggle")[0]));
+
+rmSync(root, { recursive: true, force: true });
+
+if (failures.length > 0) {
+	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
+	process.exit(1);
+}
+console.log("settings unit: OK (" + rpcCalls.length + " rpc calls)");
+process.exit(0);

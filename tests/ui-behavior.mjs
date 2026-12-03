@@ -45,6 +45,7 @@ const documentStub = {
 	}
 };
 
+let closeCalls = 0;
 const windowStub = {
 	__ModuleLoader__: {
 		load(registered) {
@@ -53,9 +54,31 @@ const windowStub = {
 	},
 	addEventListener() {},
 	removeEventListener() {},
+	close() {
+		closeCalls += 1;
+	},
 	innerWidth: 1440,
 	innerHeight: 900
 };
+
+/** Cross-tab channel: records what this tab broadcasts and lets a peer speak. */
+const broadcast = { sent: [], handler: null };
+class BroadcastChannelStub {
+	constructor(name) {
+		this.name = name;
+	}
+	postMessage(data) {
+		broadcast.sent.push({ name: this.name, data: data });
+	}
+	close() {}
+	set onmessage(handler) {
+		broadcast.handler = handler;
+	}
+	get onmessage() {
+		return broadcast.handler;
+	}
+}
+globalThis.BroadcastChannel = BroadcastChannelStub;
 
 let hooks = [];
 let hookIndex = 0;
@@ -108,13 +131,30 @@ const server = {
 	safety: { enabled: true }
 };
 
-// The panel polls on an interval; a test must not wait for it. Intervals are
-// neutered so the process can exit, and refresh() re-renders instead, which
-// re-runs the status effect and fetches immediately.
-globalThis.setInterval = function () {
-	return 0;
+// The panel polls on an interval and counts the closing seconds down; a test
+// must not wait for wall-clock time. Intervals are recorded instead of armed,
+// refresh() re-renders for the poll, and tick() drives the countdown.
+const intervals = new Map();
+let intervalSeq = 1;
+globalThis.setInterval = function (handler) {
+	const id = intervalSeq++;
+	intervals.set(id, handler);
+	return id;
 };
-globalThis.clearInterval = function () {};
+globalThis.clearInterval = function (id) {
+	intervals.delete(id);
+};
+
+/** Advance every armed interval one second, re-rendering between beats. */
+function tick(seconds) {
+	for (let beat = 0; beat < seconds; beat += 1) {
+		for (const [id, handler] of Array.from(intervals.entries())) {
+			if (!intervals.has(id)) continue;
+			handler();
+		}
+		render();
+	}
+}
 
 const rpcCalls = [];
 const fetchStub = async function (url, init) {
@@ -135,6 +175,27 @@ const fetchStub = async function (url, init) {
 		};
 	} else if (!server.online) {
 		throw new Error("connection refused");
+	} else if (body.method === "stop" && body.payload && (body.payload.delayMs || body.payload.waitForIdle)) {
+		result = {
+			ok: true,
+			scheduled: true,
+			dueAt: "2026-12-03T10:55:00.000Z",
+			waitForIdle: Boolean(body.payload.waitForIdle),
+			mode: body.payload.waitForIdle ? "idle" : "delay",
+			message: "scheduled"
+		};
+	} else if (body.method === "restart") {
+		result = {
+			ok: true,
+			action: "restart",
+			pid: 4242,
+			port: 18082,
+			log: "C:/logs/restart-now.log",
+			update: null,
+			message: "restarting"
+		};
+	} else if (body.method === "stop") {
+		result = { ok: true, action: "stop", pid: 4242, message: "stopping" };
 	} else {
 		result = {
 			ok: true,
@@ -178,13 +239,15 @@ const api = entry.factory((name) => {
 });
 
 let Component = null;
+let SettingsComponent = null;
 api.apply({
 	slots: {
 		inject(name, factory) {
 			factory();
 		},
 		register(options, component) {
-			Component = component;
+			if (options.name === "settings.section") SettingsComponent = component;
+			else Component = component;
 			return () => {};
 		}
 	}
@@ -425,6 +488,119 @@ check("a restart never reports the token", restartCall !== undefined && !String(
 delete windowStub.location;
 await refresh();
 render();
+
+/** Drop every hook slot so the next render starts from the initial state. */
+function resetPanel() {
+	render();
+	hooks.length = 0;
+	effectCleanups = [];
+	hookIndex = 0;
+}
+
+// --- the confirmation says the page will not survive it ----------------------
+resetPanel();
+openCard();
+await settle();
+let closingCard = render();
+findByText(closingCard, "关闭服务").props.onClick();
+card = render();
+check("the stop confirmation warns that the page dies", textOf(card).includes("此页面随后失效"), textOf(card));
+findByText(card, "取消").props.onClick();
+card = render();
+findByText(card, "重启服务").props.onClick();
+card = render();
+check("the restart confirmation warns that the page dies", textOf(card).includes("此页面随后失效"), textOf(card));
+check("the restart confirmation promises the new page", textOf(card).includes("新页面会自动打开"), textOf(card));
+findByText(card, "取消").props.onClick();
+render();
+
+// --- a restart counts down and then reports the dead page --------------------
+resetPanel();
+openCard();
+await settle();
+card = render();
+const sentBefore = broadcast.sent.length;
+findByText(card, "重启服务").props.onClick();
+card = render();
+findByText(card, "确认重启").props.onClick();
+await settle();
+card = render();
+const closingText = textOf(card);
+check("a restart starts the countdown", closingText.includes("页面将在 5 秒后失效"), closingText);
+check("the countdown keeps the page honest", closingText.includes("重启已开始"), closingText);
+check("the closing card offers to close the tab", findByText(card, "关闭此页面") !== null, closingText);
+check("the closing card offers to stay", findByText(card, "留在此页") !== null, closingText);
+check("the closing card drops the idle actions", findByText(card, "重启服务") === null, closingText);
+const closingBroadcast = broadcast.sent.slice(sentBefore).filter((item) => item.data && item.data.type === "closing");
+check("the closing is broadcast to other tabs", closingBroadcast.length === 1 && closingBroadcast[0].data.action === "restart", JSON.stringify(closingBroadcast));
+findByText(card, "留在此页").props.onClick();
+card = render();
+check("staying returns to the idle actions", findByText(card, "重启服务") !== null, textOf(card));
+
+// --- the tab closes itself, and admits when the browser refuses -------------
+resetPanel();
+openCard();
+await settle();
+card = render();
+findByText(card, "重启服务").props.onClick();
+findByText(render(), "确认重启").props.onClick();
+await settle();
+tick(6);
+card = render();
+const deadText = textOf(card);
+check("the countdown ends on the dead page", deadText.includes("服务已重启"), deadText);
+check("the dead page stops counting", deadText.includes("秒后失效") === false, deadText);
+check("the dead page names the helper log", deadText.includes("restart-now.log"), deadText);
+const closeButton = findByText(card, "关闭此页面");
+check("the dead page still offers to close", closeButton !== null, deadText);
+const closeBefore = closeCalls;
+closeButton.props.onClick();
+await new Promise((resolve) => setTimeout(resolve, 450));
+render();
+check("closing the tab asks the browser", closeCalls === closeBefore + 1, String(closeCalls));
+check("a refused close is explained", textOf(render()).includes("浏览器拒绝了自动关闭"), textOf(render()));
+
+// --- an immediate stop ends the page without a countdown --------------------
+resetPanel();
+openCard();
+await settle();
+card = render();
+const stopSentBefore = broadcast.sent.length;
+findByText(card, "关闭服务").props.onClick();
+findByText(render(), "确认关闭").props.onClick();
+await settle();
+card = render();
+const stoppedText = textOf(card);
+check("an immediate stop reports the dead page", stoppedText.includes("服务已关闭"), stoppedText);
+check("an immediate stop does not count down", stoppedText.includes("秒后失效") === false, stoppedText);
+check("an immediate stop hides the restart log", stoppedText.includes("restart-now.log") === false, stoppedText);
+const stopBroadcast = broadcast.sent.slice(stopSentBefore).filter((item) => item.data && item.data.type === "closing");
+check("the stop is broadcast to other tabs", stopBroadcast.length === 1 && stopBroadcast[0].data.action === "stop", JSON.stringify(stopBroadcast));
+
+// --- a delayed stop leaves the page alone ----------------------------------
+resetPanel();
+openCard();
+await settle();
+card = render();
+findByText(card, "关闭服务").props.onClick();
+findByText(render(), "30 秒后关闭").props.onClick();
+await settle();
+card = render();
+const delayedText = textOf(card);
+check("a delayed stop keeps the page alive", delayedText.includes("秒后失效") === false, delayedText);
+check("a delayed stop stays on the idle actions", findByText(card, "重启服务") !== null, delayedText);
+
+// --- another tab ending the service is reported here too --------------------
+resetPanel();
+openCard();
+await settle();
+render();
+check("a peer channel handler is installed", typeof broadcast.handler === "function", String(typeof broadcast.handler));
+broadcast.handler({ data: { type: "closing", action: "restart" } });
+card = render();
+const peerText = textOf(card);
+check("a peer closing is reported", peerText.includes("另一个标签页正在结束服务"), peerText);
+check("a peer closing still counts down", peerText.includes("本页也会失效（5 秒后）"), peerText);
 
 // --- button colour rules -----------------------------------------------------
 const css = styleTags.length === 1 ? styleTags[0].textContent : "";

@@ -127,21 +127,31 @@ check("exports.apply is a function", typeof api.apply === "function");
 check("exports.inject requests slots", Array.isArray(api.inject) && api.inject.includes("slots"), JSON.stringify(api.inject));
 
 let Component = null;
+let SettingsComponent = null;
+const injectedSlots = [];
 api.apply({
 	slots: {
 		inject(name, factory) {
-			check("registers into shell.overlay", name === "shell.overlay", name);
+			injectedSlots.push(name);
 			factory();
 		},
 		register(options, component) {
+			if (options.name === "settings.section") {
+				check("settings section id", options.id === "service-control", options.id);
+				check("settings section label", typeof options.label === "function" && options.label() === "服务控制", options.label && options.label());
+				SettingsComponent = component;
+				return () => {};
+			}
+			check("registers into shell.overlay", options.name === "shell.overlay", options.name);
 			check("slot id", options.id === "service-control", options.id);
-			check("slot layer name", options.name === "shell.overlay", options.name);
 			Component = component;
 			return () => {};
 		}
 	}
 });
+check("both slots are injected", injectedSlots.includes("shell.overlay") && injectedSlots.includes("settings.section"), JSON.stringify(injectedSlots));
 check("component registered", typeof Component === "function");
+check("settings component registered", typeof SettingsComponent === "function");
 
 function render() {
 	for (const cleanup of effectCleanups) cleanup();
