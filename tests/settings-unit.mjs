@@ -342,6 +342,15 @@ check("autostart is named", textOf(settings).includes("开机自启动"), textOf
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
 
+// The runtime facts card is a footnote, so it sits below every preference row.
+const settingsKids = settings.children.filter((child) => child !== null && child !== undefined);
+const lastKid = settingsKids[settingsKids.length - 1];
+check("the runtime card comes last", lastKid !== undefined && lastKid.props.className === "dsc-set-info", lastKid && lastKid.props.className);
+const firstRow = settingsKids.findIndex((child) => typeof child.props.className === "string" && child.props.className.split(/\s+/).includes("dsc-set-row"));
+check("the preference rows come first", firstRow > 0 && settingsKids[firstRow].props.className === "dsc-set-row", firstRow);
+const cardIndex = settingsKids.indexOf(lastKid);
+check("no preference row follows the runtime card", settingsKids.slice(cardIndex + 1).every((child) => !String(child.props.className || "").includes("dsc-set-row")), settingsKids.length);
+
 // The version block reads the same status call the autostart row uses.
 const facts = byClass(settings, "dsc-fact");
 check("the build block lists runtime facts", facts.length === 6, facts.length);
@@ -449,6 +458,53 @@ failingSettings = render(second);
 check("a refused write is explained", textOf(failingSettings).includes("无法修改开机自启动"), textOf(failingSettings));
 check("the refusal names the cause", textOf(failingSettings).includes("denied"), textOf(failingSettings));
 check("a refusal leaves the toggle off", textOf(byClass(failingSettings, "dsc-toggle")[0]) === "已关闭", textOf(byClass(failingSettings, "dsc-toggle")[0]));
+
+// A status read that fails must not be rendered as "off": the switch says it
+// does not know, and clicking it retries the read instead of flipping a guess.
+let statusFailures = 0;
+const broken = async function (url, init) {
+	const body = JSON.parse(init.body);
+	if (body.method === "status" && statusFailures < 2) {
+		statusFailures += 1;
+		throw new Error("host not ready");
+	}
+	return fetchStub(url, init);
+};
+store.clear();
+let third = null;
+new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid-3" }, broken);
+const api3 = entry.factory((name) => {
+	if (name === "react") return react;
+	throw new Error("unexpected require: " + name);
+});
+api3.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			if (options.name === "settings.section") third = component;
+			return () => {};
+		}
+	}
+});
+render(third);
+await settle();
+let brokenSettings = render(third);
+const unknownToggle = byClass(brokenSettings, "dsc-toggle")[0];
+check("an unread autostart state is not shown as off", textOf(unknownToggle) !== "已关闭", textOf(unknownToggle));
+check("an unread state says it is unknown", textOf(unknownToggle).includes("状态未知"), textOf(unknownToggle));
+check("an unread state is flagged", unknownToggle.props["data-known"] === "false", unknownToggle.props["data-known"]);
+check("a failed read is explained", textOf(brokenSettings).includes("读取开机自启动状态失败"), textOf(brokenSettings));
+check("the read is retried once", statusFailures === 2, statusFailures);
+const beforeRetry = rpcCalls.filter((item) => item.method === "status").length;
+unknownToggle.props.onClick();
+await settle();
+brokenSettings = render(third);
+const retried = byClass(brokenSettings, "dsc-toggle")[0];
+check("clicking an unknown state retries the read", rpcCalls.filter((item) => item.method === "status").length > beforeRetry, rpcCalls.filter((item) => item.method === "status").length);
+check("a successful retry shows the real state", retried.props["data-known"] === "true" && textOf(retried) === "已关闭", textOf(retried));
+check("a successful retry clears the error", !textOf(brokenSettings).includes("读取开机自启动状态失败"), textOf(brokenSettings));
 
 rmSync(root, { recursive: true, force: true });
 

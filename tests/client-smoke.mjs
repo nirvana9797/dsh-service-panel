@@ -261,6 +261,11 @@ check("english leaves no chinese label behind", englishText.includes("重启服�
 check("css injected exactly once", styleTags.length === 1, String(styleTags.length));
 check("css is scoped to the dsc prefix", styleTags.length === 1 && styleTags[0].textContent.includes(".dsc-icon"));
 check("plugin css marker set", styleTags.length === 1 && styleTags[0].dataset.plugin === "dsh-service-panel");
+// Dark mode: every control must inherit a theme token, never a bare light colour.
+const pluginCss = styleTags.length === 1 ? styleTags[0].textContent : "";
+check("the number field inherits a themed text colour", /\.dsc-num\{[^}]*color:var\(--dsw-alias-label-primary/.test(pluginCss), pluginCss.slice(0, 200));
+check("no rule paints a hard white background", /background:#(?:fff|ffffff)\b/.test(pluginCss) === false, (pluginCss.match(/background:#(?:fff|ffffff)\b/g) || []).join(","));
+check("the runtime facts are a grid", pluginCss.includes(".dsc-facts{display:grid"));
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));

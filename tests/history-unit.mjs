@@ -163,6 +163,25 @@ summary = summarizeHistory();
 check("the projection is capped at ten", summary.entries.length === 10, summary.entries.length);
 check("the projection is newest first", summary.entries[0].id === "e13", summary.entries[0].id);
 
+// --- a bracketed log tag is not a timestamp --------------------------------
+reset();
+const logTag = writeLog("tag.log", ["helper started for pid 1 on port 18082", "[llm-deepseek-api-key] model listing skipped", "relaunched pid 2", "helper finished"]);
+recordEntry({ id: "t1", at: new Date(Date.now() - 5000).toISOString(), action: "restart", ok: true, log: logTag });
+summary = summarizeHistory();
+check("a bracketed tag is not taken as the settle time", summary.lastRestart.settledAt !== "llm-deepseek-api-key", summary.lastRestart.settledAt);
+check("the settle time is a real timestamp", Number.isFinite(Date.parse(summary.lastRestart.settledAt)), summary.lastRestart.settledAt);
+check("a tag line still settles the duration", typeof summary.lastRestart.durationMs === "number", summary.lastRestart.durationMs);
+
+// --- an entry poisoned by an older build is settled again ------------------
+reset();
+const logHeal = writeLog("heal.log", ["helper started for pid 1 on port 18082", "relaunched pid 2", "helper finished"]);
+const state = readHistory();
+state.entries.push({ id: "h1", at: new Date(Date.now() - 5000).toISOString(), action: "restart", ok: true, log: logHeal, outcome: "relaunched", settledAt: "llm-deepseek-api-key", durationMs: null });
+writeFileSync(join(root, "dsh-service-panel", "history.json"), JSON.stringify(state, null, 2), "utf8");
+summary = summarizeHistory();
+check("a poisoned settle time is replaced", summary.lastRestart.settledAt !== "llm-deepseek-api-key", summary.lastRestart.settledAt);
+check("a healed entry gains its duration", typeof summary.lastRestart.durationMs === "number", summary.lastRestart.durationMs);
+
 rmSync(root, { recursive: true, force: true });
 
 if (failures.length > 0) {
