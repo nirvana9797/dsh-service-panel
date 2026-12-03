@@ -1,0 +1,5 @@
+# dsh-service-panel: one-click restart / stop of the Web service.
+# Enabled through the profile bundle list; no config keys required.
+- insert:
+    - id: service-panel
+      name: 'dsh-service-panel'
