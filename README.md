@@ -83,9 +83,18 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线单测（client / helper / host / version）
+node tests/run-all.mjs                                  # 离线全套（client / helper / host / ui / version）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
+
+| 套件 | 覆盖 |
+| --- | --- |
+| `client-smoke.mjs` | 收起/展开渲染、减号图标、点击外部收起、中英双语文案 |
+| `ui-behavior.mjs` | Esc 收起、触摸外部收起、重启/关闭二次确认与取消、运行时长格式、离线态、按钮配色规则、中英字典键位对齐 |
+| `helper-smoke.mjs` | 重启 helper 的三种场景（正常退出、顽固进程、更新失败） |
+| `host-smoke.mjs` | HTTP 门禁：方法、body 上限、畸形 JSON、401/403、未知端点、更新检查失败路径 |
+| `version-unit.mjs` | semver 解析与预发布版本比较 |
+| `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 
 ## License
 

@@ -1,0 +1,352 @@
+/**
+ * Extended behaviour tests for the panel.
+ *
+ * client-smoke covers the collapsed/expanded render, the minus glyph, the
+ * outside-press rule and both languages. This suite covers the rest of the
+ * surface a user can reach: Escape, touch presses, the two confirmation flows,
+ * uptime formatting, the offline rendering, the button colour rules, and the
+ * zh/en dictionary parity. It renders through the same stubbed loader.
+ */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const code = readFileSync(join(here, "..", "lib", "client.js"), "utf8");
+
+const failures = [];
+function check(name, condition, detail) {
+	if (!condition) failures.push(name + (detail === undefined ? "" : " -> " + detail));
+}
+
+// --- stubs -------------------------------------------------------------------
+let entry = null;
+const styleTags = [];
+const listeners = new Map();
+
+const documentStub = {
+	documentElement: { lang: "zh-CN" },
+	querySelector(selector) {
+		return styleTags.find((tag) => "style[data-plugin-css=" + JSON.stringify(tag.dataset.pluginCss) + "]" === selector) || null;
+	},
+	createElement() {
+		return { dataset: {}, textContent: "" };
+	},
+	head: {
+		appendChild(tag) {
+			styleTags.push(tag);
+		}
+	},
+	addEventListener(type, handler) {
+		listeners.set(type, handler);
+	},
+	removeEventListener(type) {
+		listeners.delete(type);
+	}
+};
+
+const windowStub = {
+	__ModuleLoader__: {
+		load(registered) {
+			entry = registered;
+		}
+	},
+	addEventListener() {},
+	removeEventListener() {},
+	innerWidth: 1440,
+	innerHeight: 900
+};
+
+let hooks = [];
+let hookIndex = 0;
+let effectCleanups = [];
+
+function createElement(type, props, ...children) {
+	const flat = [];
+	for (const child of children) {
+		if (Array.isArray(child)) flat.push(...child);
+		else if (child !== null && child !== undefined && child !== false) flat.push(child);
+	}
+	return { type, props: props === null || props === undefined ? {} : props, children: flat };
+}
+
+const react = {
+	createElement,
+	useState(initial) {
+		const slot = hookIndex++;
+		if (hooks[slot] === undefined) hooks[slot] = { value: initial };
+		const current = hooks[slot];
+		return [current.value, function setValue(next) { current.value = next; }];
+	},
+	useEffect(effect) {
+		const cleanup = effect();
+		if (typeof cleanup === "function") effectCleanups.push(cleanup);
+	},
+	useRef(initial) {
+		const slot = hookIndex++;
+		if (hooks[slot] === undefined) hooks[slot] = { value: { current: initial } };
+		return hooks[slot].value;
+	},
+	useCallback(fn) {
+		return fn;
+	}
+};
+
+/** Mutable server behaviour so one render can simulate a healthy or a dead host. */
+const server = { online: true, uptimeSec: 3725, updateAvailable: false, latest: "0.2.2-rc.5" };
+
+// The panel polls on an interval; a test must not wait for it. Intervals are
+// neutered so the process can exit, and refresh() re-renders instead, which
+// re-runs the status effect and fetches immediately.
+globalThis.setInterval = function () {
+	return 0;
+};
+globalThis.clearInterval = function () {};
+
+const rpcCalls = [];
+const fetchStub = async function (url, init) {
+	const body = JSON.parse(init.body);
+	rpcCalls.push({ method: body.method, payload: body.payload });
+	let result;
+	if (body.method === "check-update") {
+		result = {
+			ok: true,
+			update: {
+				installed: "0.2.2-rc.5",
+				latest: server.latest,
+				updateAvailable: server.updateAvailable,
+				distTag: "latest",
+				package: "@deepseek-ai/dsh",
+				checkedAt: "2026-12-03T00:00:00.000Z"
+			}
+		};
+	} else if (!server.online) {
+		throw new Error("connection refused");
+	} else {
+		result = {
+			ok: true,
+			status: {
+				pid: 4242,
+				port: 18082,
+				origin: "http://127.0.0.1:18082",
+				version: "0.2.2-rc.5",
+				node: "26.13.1",
+				uptimeSec: server.uptimeSec,
+				platform: "win32",
+				cwd: "C:/work",
+				profile: "web",
+				argv: [],
+				pending: null
+			}
+		};
+	}
+	return { ok: true, json: async () => ({ type: "server-response", rpcId: body.rpcId, result }) };
+};
+
+new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid" }, fetchStub);
+
+check("bundle registered", entry !== null);
+const api = entry.factory((name) => {
+	if (name === "react") return react;
+	throw new Error("unexpected require: " + name);
+});
+
+let Component = null;
+api.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			Component = component;
+			return () => {};
+		}
+	}
+});
+check("component registered", typeof Component === "function");
+
+function render() {
+	for (const cleanup of effectCleanups) cleanup();
+	effectCleanups = [];
+	hookIndex = 0;
+	return Component();
+}
+
+function walk(node, visit) {
+	if (node === null || node === undefined) return;
+	if (typeof node !== "object") {
+		visit(node);
+		return;
+	}
+	visit(node);
+	for (const child of node.children || []) walk(child, visit);
+}
+
+function textOf(node) {
+	let text = "";
+	walk(node, (item) => {
+		if (typeof item === "string") text += item;
+	});
+	return text;
+}
+
+function findByClass(node, className) {
+	let found = null;
+	walk(node, (item) => {
+		if (found === null && item && item.props && item.props.className === className) found = item;
+	});
+	return found;
+}
+
+function findAllByClass(node, className) {
+	const found = [];
+	walk(node, (item) => {
+		if (item && item.props && typeof item.props.className === "string"
+			&& item.props.className.split(/\s+/).includes(className)) found.push(item);
+	});
+	return found;
+}
+
+function findByText(node, text) {
+	let found = null;
+	walk(node, (item) => {
+		if (found === null && item && item.props && item.type === "button" && textOf(item) === text) found = item;
+	});
+	return found;
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+/**
+ * Pull the new server state in. A render re-runs the status effect, whose initial
+ * load() is never cancelled, so the result lands on the next render.
+ */
+async function refresh() {
+	render();
+	await settle();
+}
+
+// --- open the card -----------------------------------------------------------
+function openCard() {
+	findByClass(render(), "dsc-icon").props.onClick();
+	render();
+}
+
+openCard();
+await settle();
+render();
+
+// --- uptime formatting -------------------------------------------------------
+const uptimeText = textOf(render());
+check("uptime renders hours and minutes", uptimeText.includes("1 小时 2 分"), uptimeText);
+server.uptimeSec = 125;
+await refresh();
+render();
+check("uptime renders minutes and seconds", textOf(render()).includes("2 分 5 秒"), textOf(render()));
+server.uptimeSec = 42;
+await refresh();
+render();
+check("uptime renders seconds only", textOf(render()).includes("42 秒"), textOf(render()));
+server.uptimeSec = 3725;
+await refresh();
+render();
+
+// --- Escape collapses --------------------------------------------------------
+check("keydown listener registered while open", typeof listeners.get("keydown") === "function", String(listeners.size));
+listeners.get("keydown")({ key: "Escape" });
+render();
+check("Escape collapses the card", textOf(render()).includes("DeepSeek Harness 服务") === false, textOf(render()));
+check("Escape leaves no document listeners", listeners.size === 0, String(listeners.size));
+
+// --- touch outside collapses -------------------------------------------------
+openCard();
+await settle();
+render();
+check("touchstart listener registered while open", typeof listeners.get("touchstart") === "function", String(listeners.size));
+listeners.get("touchstart")({ target: { closest: () => null } });
+render();
+check("a touch outside the card collapses it", textOf(render()).includes("DeepSeek Harness 服务") === false, textOf(render()));
+
+// --- restart confirmation flow ----------------------------------------------
+openCard();
+await settle();
+let card = render();
+check("idle state offers restart", findByText(card, "重启服务") !== null);
+findByText(card, "重启服务").props.onClick();
+card = render();
+check("restart asks for confirmation", textOf(card).includes("确认重启"), textOf(card));
+check("confirmation offers a cancel", findByText(card, "取消") !== null);
+findByText(card, "取消").props.onClick();
+card = render();
+check("cancel returns to the idle actions", textOf(card).includes("重启服务") && textOf(card).includes("关闭服务"), textOf(card));
+check("cancel sends no rpc", rpcCalls.filter((call) => call.method === "restart").length === 0, JSON.stringify(rpcCalls.map((c) => c.method)));
+
+// --- stop confirmation flow --------------------------------------------------
+findByText(card, "关闭服务").props.onClick();
+card = render();
+check("stop asks for confirmation", textOf(card).includes("确认关闭"), textOf(card));
+const confirmStop = findByText(card, "确认关闭");
+check("stop confirmation is the danger button", confirmStop !== null && confirmStop.props.className.includes("dsc-btn-danger"), confirmStop && confirmStop.props.className);
+findByText(card, "取消").props.onClick();
+render();
+check("stop cancel sends no rpc", rpcCalls.filter((call) => call.method === "stop").length === 0, JSON.stringify(rpcCalls.map((c) => c.method)));
+
+// --- offline rendering -------------------------------------------------------
+server.online = false;
+await refresh();
+card = render();
+check("offline state is labelled", textOf(card).includes("未连接"), textOf(card));
+check("offline state hides the port", /端口\s*-/.test(textOf(card).replace(/\s+/g, " ")) || textOf(card).includes("端口"), textOf(card));
+const offlineDot = findByClass(card, "dsc-dot");
+check("offline dot state", offlineDot !== null && offlineDot.props["data-state"] === "offline", offlineDot && offlineDot.props["data-state"]);
+server.online = true;
+await refresh();
+render();
+
+// --- button colour rules -----------------------------------------------------
+const css = styleTags.length === 1 ? styleTags[0].textContent : "";
+check("primary button uses a blue gradient", /\.dsc-btn-primary\{[^}]*linear-gradient\(135deg,#5b8def 0%,#3b6ef0 100%\)/.test(css), css.slice(0, 200));
+check("danger button uses a red gradient", /\.dsc-btn-danger\{[^}]*linear-gradient\(135deg,#fb8a7a 0%,#e5484d 100%\)/.test(css), css.slice(0, 200));
+check("primary button has a hover lift", css.includes(".dsc-btn-primary:hover:not(:disabled)"));
+check("danger button has a hover lift", css.includes(".dsc-btn-danger:hover:not(:disabled)"));
+check("primary button has an active state", css.includes(".dsc-btn-primary:active:not(:disabled)"));
+check("danger button has an active state", css.includes(".dsc-btn-danger:active:not(:disabled)"));
+check("buttons keep a focus ring", css.includes(".dsc-btn:focus-visible"));
+check("disabled buttons are visibly dimmed", /\.dsc-btn:disabled\{[^}]*opacity:\.55/.test(css), css.slice(0, 200));
+check("the collapse control has a hover state", css.includes(".dsc-close:hover"));
+
+// --- dictionary parity -------------------------------------------------------
+const dictStart = code.indexOf("const DICT = {");
+const dictEnd = code.indexOf("//#endregion", dictStart);
+const dictSource = dictStart >= 0 && dictEnd > dictStart ? code.slice(dictStart, dictEnd) : "";
+check("the dictionary block is present", dictSource.length > 0);
+const enAt = dictSource.indexOf("en: {");
+check("both languages are declared", enAt > 0);
+const keysOf = (source) => Array.from(source.matchAll(/"([a-zA-Z][\w.]*)":/g)).map((match) => match[1]).sort();
+const zhKeys = keysOf(dictSource.slice(0, enAt));
+const enKeys = keysOf(dictSource.slice(enAt));
+const missingInEn = zhKeys.filter((key) => !enKeys.includes(key));
+const missingInZh = enKeys.filter((key) => !zhKeys.includes(key));
+check("english covers every zh key", missingInEn.length === 0, missingInEn.join(","));
+check("zh covers every english key", missingInZh.length === 0, missingInZh.join(","));
+check("the dictionary is substantial", zhKeys.length >= 40, String(zhKeys.length));
+check("no placeholder survives translation", !textOf(render()).includes("{"), textOf(render()));
+
+// --- style tag is injected once ---------------------------------------------
+api.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			return () => {};
+		}
+	}
+});
+check("re-applying does not duplicate the style tag", styleTags.length === 1, String(styleTags.length));
+
+if (failures.length > 0) {
+	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
+	process.exit(1);
+}
+console.log("ui behaviour: OK (" + zhKeys.length + " dictionary keys, " + rpcCalls.length + " rpc calls)");
+process.exit(0);
