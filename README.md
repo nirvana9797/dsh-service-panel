@@ -12,7 +12,7 @@
 - 鼠标悬停：显示服务状态、端口；有新版本时提示「可更新到 x.y.z」
 - 点击：展开面板，显示状态 / 端口 / PID / 已运行时长 / 版本 / 最新版本
 - **重启服务**：退出当前进程，由 detached 助手用完全相同的命令行重新拉起 dsh，等服务起来后自动用新的 token URL 打开浏览器，并**回到你原来那个页面**
-- **关闭服务**：只退出，不重新拉起
+- **关闭服务**：只退出，不重新拉起。危险操作按钮不铺整块红底，只用主题的错误色做描边与淡色填充
 - **检查更新**：执行 `npm view @deepseek-ai/dsh@latest version`，与当前安装版本比对
 - **更新到 x.y.z**（有更新时出现）：旧进程退出后由助手执行 `npm install -g @deepseek-ai/dsh@x.y.z`，再拉起服务
 
@@ -147,8 +147,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.5.4`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.5.4 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.5.5`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.5.5 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。

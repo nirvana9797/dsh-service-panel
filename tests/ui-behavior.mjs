@@ -607,7 +607,7 @@ const css = styleTags.length === 1 ? styleTags[0].textContent : "";
 check("primary button paints with the accent hook", /\.dsc-btn-primary\{[^}]*background:var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
 check("the on toggle paints with the accent hook", /\.dsc-toggle\[data-on='true'\]\{[^}]*var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
 check("no rule hardcodes the old blue gradient", !css.includes("#5b8def"), "the gradient literal is gone");
-check("danger button uses a red gradient", /\.dsc-btn-danger\{[^}]*linear-gradient\(135deg,#fb8a7a 0%,#e5484d 100%\)/.test(css), css.slice(0, 200));
+check("danger button tints the theme error token instead of a fixed red fill", /\.dsc-btn-danger\{[^}]*background:color-mix\(in srgb,var\(--dsc-danger,var\(--dsw-alias-state-error-primary,#e5484d\)\) 11%,transparent\)/.test(css) && !css.includes("#fb8a7a"), css.slice(0, 200));
 check("primary button has a hover lift", css.includes(".dsc-btn-primary:hover:not(:disabled)"));
 check("danger button has a hover lift", css.includes(".dsc-btn-danger:hover:not(:disabled)"));
 check("primary button has an active state", css.includes(".dsc-btn-primary:active:not(:disabled)"));
