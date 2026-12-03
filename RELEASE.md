@@ -36,8 +36,36 @@ git push -u origin main
 
 ## 2. 发布 npm
 
-1. 打开 https://www.npmjs.com/settings/~/tokens → Generate New Token → **Automation**（或 Granular Access Token，权限 Read and write，包范围选 `dsh-service-panel`）→ 复制 `npm_...`
-2. 执行：
+> 2025-12 起 npm 已**永久吊销全部 classic token**，网页上只剩 **Granular Access Token**。
+> 网上老教程里说的 "Automation 类型" 已经不存在了。
+
+### 方式 A：npm login 会话（最省事，推荐首次发布）
+
+```bash
+npm login --registry https://registry.npmjs.org --auth-type web
+```
+
+浏览器里完成登录 + 2FA 后，CLI 拿到一个**有效期 2 小时**的会话凭据（不会出现在 token 列表里），
+期间可以直接发布：
+
+```bash
+cd "C:/Users/zhifei/Desktop/DeepSeek Harness/dsh-service-control"
+npm publish --registry https://registry.npmjs.org --access public
+```
+
+### 方式 B：Granular Access Token（可复用，给脚本用）
+
+打开 https://www.npmjs.com/settings/~/tokens → Generate New Token → **Granular Access Token**，按下表填：
+
+| 字段 | 填什么 | 为什么 |
+| --- | --- | --- |
+| Token name | `dsh-publish` | 随便 |
+| **Bypass two-factor authentication (2FA)** | **勾上** | 不勾的话发布时要手输 OTP，脚本跑不通 |
+| Permissions | **Read and write**（publish and stage） | 只有它能真正发布；"stage only" 只能暂存待人工批准 |
+| Select Packages | **All Packages** | **关键**：granular token 只能从"已存在的包"里勾选，新包首次发布时列表里没有它，所以只能选 All Packages |
+| Expiration | 按需，如 30 天 | 发完可以吊销 |
+
+然后：
 
 ```bash
 cd "C:/Users/zhifei/Desktop/DeepSeek Harness/dsh-service-control"
@@ -46,6 +74,15 @@ NPM_TOKEN=npm_xxxxxxxx ./scripts/publish.sh
 
 脚本会临时用 `--registry https://registry.npmjs.org` 与 token 发布，不写入全局 .npmrc
 （本机默认 registry 是 npmmirror 镜像，不能用于发布）。
+
+> 也可以用 CLI 建 token（`npm token create --packages-all --packages-and-scopes-permission read-write --bypass-2fa --name dsh-publish`），
+> 但同样要先 `npm login`。
+
+### 注意：2027-01 起 bypass-2FA token 将不能再直接发布
+
+npm 已公告（2026-07-31）：带 bypass-2FA 的 granular token 之后只能读取私有包和**暂存**发布，
+真正上架需要维护者用 2FA 批准。长期方案是 trusted publishing（OIDC）或 staged publishing。
+当前（2026-12）直接发布仍然可用。
 
 ## 3. 提交市场条目
 
