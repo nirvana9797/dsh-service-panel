@@ -4,7 +4,10 @@
  * The shipped bundle is a CJS module registered through window.__ModuleLoader__,
  * so this harness stubs that loader, a minimal React hook runtime, and the
  * page globals, then renders the panel in both its collapsed and expanded
- * states and asserts on the produced element tree.
+ * states and asserts on the produced element tree. It also drives the two
+ * interaction rules the panel promises: the collapse control is a minus, and a
+ * press outside the card closes it. Labels are asserted in both languages,
+ * selected the same way the panel selects them (documentElement.lang).
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -16,8 +19,11 @@ const code = readFileSync(bundlePath, "utf8");
 
 let entry = null;
 const styleTags = [];
+/** Document-level listeners the panel registers while the card is open. */
+const listeners = new Map();
 
 const documentStub = {
+	documentElement: { lang: "zh-CN" },
 	querySelector(selector) {
 		return styleTags.find((tag) => "style[data-plugin-css=" + JSON.stringify(tag.dataset.pluginCss) + "]" === selector) || null;
 	},
@@ -29,6 +35,12 @@ const documentStub = {
 		appendChild(tag) {
 			styleTags.push(tag);
 		}
+	},
+	addEventListener(type, handler) {
+		listeners.set(type, handler);
+	},
+	removeEventListener(type) {
+		listeners.delete(type);
 	}
 };
 
@@ -156,12 +168,17 @@ function textOf(node) {
 	return text;
 }
 
+function findByClass(node, className) {
+	let found = null;
+	walk(node, (item) => {
+		if (found === null && item && item.props && item.props.className === className) found = item;
+	});
+	return found;
+}
+
 // --- collapsed state ---------------------------------------------------------
 const collapsed = render();
-let icon = null;
-walk(collapsed, (node) => {
-	if (node.props && node.props.className === "dsc-icon") icon = node;
-});
+const icon = findByClass(collapsed, "dsc-icon");
 check("collapsed state renders the power icon", icon !== null);
 check("icon is a button", icon !== null && icon.type === "button");
 check("icon carries an aria-label", icon !== null && typeof icon.props["aria-label"] === "string", icon && icon.props["aria-label"]);
@@ -169,8 +186,9 @@ check("icon carries an aria-label", icon !== null && typeof icon.props["aria-lab
 const collapsedText = textOf(collapsed);
 check("tooltip explains the click", collapsedText.includes("重启") && collapsedText.includes("关闭"), collapsedText);
 check("collapsed state does not render the card", collapsedText.includes("DeepSeek Harness 服务") === false);
+check("no document listeners while collapsed", listeners.size === 0, String(listeners.size));
 
-// --- expanded state ----------------------------------------------------------
+// --- expanded state (Chinese) ------------------------------------------------
 icon.props.onClick();
 render();
 // The panel loads status and runs one update check on its first open; both are
@@ -185,9 +203,50 @@ check("expanded state shows the stop action", expandedText.includes("关闭服�
 check("expanded state offers the update action when one is available", expandedText.includes("更新到 0.2.3"), expandedText);
 check("no leftover confirm buttons in the idle state", expandedText.includes("确认重启") === false);
 
+// The collapse control is a minus glyph, not the letter x.
+const closeButton = findByClass(expanded, "dsc-close");
+check("expanded state renders the collapse control", closeButton !== null);
+check("collapse control is a button", closeButton !== null && closeButton.type === "button");
+check("collapse control carries the zh title", closeButton !== null && closeButton.props.title === "收起", closeButton && closeButton.props.title);
+// This stub renders elements but not components, so invoke the glyph itself.
+const glyph = closeButton === null ? null : closeButton.children[0];
+const closeIcon = glyph !== null && glyph !== undefined && typeof glyph.type === "function" ? glyph.type() : glyph;
+check("collapse control draws a minus path", closeIcon !== null && closeIcon !== undefined && closeIcon.type === "svg"
+	&& closeIcon.children.some((child) => child.props && child.props.d === "M5 12h14"),
+	closeIcon && JSON.stringify(closeIcon.props));
+check("collapse control no longer prints an x", textOf(closeButton) === "", textOf(closeButton));
+
 // The first open triggers one silent background update check.
 await new Promise((resolve) => setTimeout(resolve, 30));
 check("first open runs one update check", rpcCalls.filter((call) => call.method === "check-update").length === 1, JSON.stringify(rpcCalls.map((c) => c.method)));
+
+// --- outside click collapses -------------------------------------------------
+check("open card registers a document pointer listener", typeof listeners.get("mousedown") === "function", String(listeners.size));
+const outsideTarget = { closest: () => null };
+listeners.get("mousedown")({ target: outsideTarget });
+render();
+const afterOutside = textOf(render());
+check("a press outside the card collapses it", afterOutside.includes("DeepSeek Harness 服务") === false, afterOutside);
+check("collapsed again leaves no document listeners", listeners.size === 0, String(listeners.size));
+
+// A press inside the card must not collapse it.
+findByClass(render(), "dsc-icon").props.onClick();
+render();
+const insideHandler = listeners.get("mousedown");
+const insideTarget = { closest: (selector) => (selector === ".dsc-card" ? {} : null) };
+insideHandler({ target: insideTarget });
+const stillOpen = textOf(render());
+check("a press inside the card keeps it open", stillOpen.includes("DeepSeek Harness 服务"), stillOpen);
+
+// --- expanded state (English) ------------------------------------------------
+documentStub.documentElement.lang = "en";
+const englishText = textOf(render());
+check("english card title", englishText.includes("DeepSeek Harness service"), englishText);
+check("english restart action", englishText.includes("Restart service"), englishText);
+check("english stop action", englishText.includes("Stop service"), englishText);
+check("english status row", englishText.includes("Running"), englishText);
+check("english collapse title", findByClass(render(), "dsc-close").props.title === "Collapse");
+check("english leaves no chinese label behind", englishText.includes("重启服务") === false && englishText.includes("运行中") === false, englishText);
 
 check("css injected exactly once", styleTags.length === 1, String(styleTags.length));
 check("css is scoped to the dsc prefix", styleTags.length === 1 && styleTags[0].textContent.includes(".dsc-icon"));
