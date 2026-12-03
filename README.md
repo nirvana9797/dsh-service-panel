@@ -61,11 +61,11 @@
 `cordis.patch.yml`，安装器会自动把它挂进 profile 的 bundle 列表，**不需要手工改 profile 的 patch**。
 
 ```bash
-# 从 npm（建议带上版本号，见下方说明）
-dsh plugin --profile web add dsh-service-panel@0.1.0
+# 从 npm（装最新版）
+dsh plugin --profile web add dsh-service-panel
 
 # 从本地目录 / tarball
-dsh plugin --profile web add ./dsh-service-panel-0.1.0.tgz
+dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ```
 
 > **如果报 `ERR_PNPM_TARBALL_IO_ERROR: numeric field was not a number`**
@@ -74,8 +74,8 @@ dsh plugin --profile web add ./dsh-service-panel-0.1.0.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号 `dsh-service-panel@0.1.0`，pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.1.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.2.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.2.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
