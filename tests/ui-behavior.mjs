@@ -604,7 +604,9 @@ check("a peer closing still counts down", peerText.includes("本页也会失效�
 
 // --- button colour rules -----------------------------------------------------
 const css = styleTags.length === 1 ? styleTags[0].textContent : "";
-check("primary button uses a blue gradient", /\.dsc-btn-primary\{[^}]*linear-gradient\(135deg,#5b8def 0%,#3b6ef0 100%\)/.test(css), css.slice(0, 200));
+check("primary button paints with the accent hook", /\.dsc-btn-primary\{[^}]*background:var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
+check("the on toggle paints with the accent hook", /\.dsc-toggle\[data-on='true'\]\{[^}]*var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
+check("no rule hardcodes the old blue gradient", !css.includes("#5b8def"), "the gradient literal is gone");
 check("danger button uses a red gradient", /\.dsc-btn-danger\{[^}]*linear-gradient\(135deg,#fb8a7a 0%,#e5484d 100%\)/.test(css), css.slice(0, 200));
 check("primary button has a hover lift", css.includes(".dsc-btn-primary:hover:not(:disabled)"));
 check("danger button has a hover lift", css.includes(".dsc-btn-danger:hover:not(:disabled)"));

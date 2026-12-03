@@ -527,6 +527,11 @@ accentChips[1].props.onClick();
 settings = render(Settings);
 check("picking the plugin accent marks it", byClass(settings, "dsc-accent-chip")[1].props["data-active"] === "true", "marks");
 
+// With the plugin accent chosen but nothing detected yet, the page says so
+// instead of pretending the harness blue is the plugin colour.
+const undetected = byClass(settings, "dsc-swatch");
+check("an undetected accent is admitted", undetected.length === 1 && textOf(undetected[0]) === "未检测到", undetected.map(textOf).join(","));
+
 // No skin on the page yet: the button keeps the harness accent.
 // Rendering the settings page tore down the panel's listeners, so the panel is
 // re-mounted here to pick the stored preference up again.
@@ -542,6 +547,16 @@ render(Panel);
 await settle();
 themed = render(Panel);
 check("the claude skin hands over its accent", themed.props.style !== undefined && themed.props.style["--dsc-accent"] === "#d97757", JSON.stringify(themed.props.style));
+
+// The settings page is painted by the same hook, so its chips and the on
+// toggle turn orange too instead of staying harness blue.
+hookStores.delete(Settings);
+render(Settings);
+await settle();
+const themedSettings = render(Settings);
+check("the settings page repaints with the theme accent", themedSettings.props.style !== undefined && themedSettings.props.style["--dsc-accent"] === "#d97757", JSON.stringify(themedSettings.props.style));
+const resolved = byClass(themedSettings, "dsc-swatch");
+check("the settings page shows the resolved accent", resolved.length === 1 && textOf(resolved[0]) === "#d97757", resolved.map(textOf).join(","));
 
 // And the corner button itself carries no text label any more.
 const plainIcon = byClass(themed, "dsc-icon")[0];
