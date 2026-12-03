@@ -155,7 +155,7 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（10 个套件）
+node tests/run-all.mjs                                  # 离线全套（9 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
