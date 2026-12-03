@@ -69,7 +69,8 @@
 | --- | --- | --- |
 | **开机自启动** | 宿主 | 勾上后写入 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\dsh-service-panel.cmd`，内容就是当前这条启动命令；关掉即删除该文件 |
 | **重启页面倒计时** | 浏览器 | 重启成功后本页保留的秒数（1–30，默认 5），到点卡片转为「服务已重启」 |
-| **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一 |
+| **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一，只画图标、不带文字 |
+| **图标颜色** | 浏览器 | 「跟随主题」用 harness 的强调色；「跟随插件」借用主题插件的主色（已适配 Claude Style 与壁纸引擎） |
 
 运行信息来自宿主的 `status` 接口，与浮层卡片同一份数据；「检查更新」只做一次 `npm view` 查询，不改动任何文件。
 有新版本时给出「发现新版本 x → y」，并提示到浮层卡片里点「更新并重启」。
@@ -146,8 +147,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.5.1`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.5.1 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.5.2`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.5.2 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -168,7 +169,7 @@ node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端�
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
 | `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**） |
 | `host-smoke.mjs` | HTTP 门禁：方法、body 上限、畸形 JSON、401/403、未知端点、更新检查失败路径 |
-| `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页三项偏好的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）** |
+| `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页四项偏好的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**图标只画 glyph、主题插件主色接管** |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 

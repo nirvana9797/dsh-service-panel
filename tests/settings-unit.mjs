@@ -160,8 +160,16 @@ const code = readFileSync(join(here, "..", "lib", "client.js"), "utf8");
 
 let entry = null;
 const styleTags = [];
+// dsh-claude-style paints the page through packaged CSS and marks the body
+// with this attribute instead of publishing an accent custom property.
+const skinAttrs = new Set();
 const documentStub = {
 	documentElement: { lang: "zh-CN" },
+	body: {
+		hasAttribute(name) { return skinAttrs.has(name); },
+		setAttribute(name) { skinAttrs.add(name); },
+		removeAttribute(name) { skinAttrs.delete(name); }
+	},
 	querySelector(selector) {
 		return styleTags.find((tag) => "style[data-plugin-css=" + JSON.stringify(tag.dataset.pluginCss) + "]" === selector) || null;
 	},
@@ -337,7 +345,7 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has three rows", byClass(settings, "dsc-set-row").length === 3, byClass(settings, "dsc-set-row").length);
+check("the settings page has four rows", byClass(settings, "dsc-set-row").length === 4, byClass(settings, "dsc-set-row").length);
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
@@ -505,6 +513,40 @@ const retried = byClass(brokenSettings, "dsc-toggle")[0];
 check("clicking an unknown state retries the read", rpcCalls.filter((item) => item.method === "status").length > beforeRetry, rpcCalls.filter((item) => item.method === "status").length);
 check("a successful retry shows the real state", retried.props["data-known"] === "true" && textOf(retried) === "已关闭", textOf(retried));
 check("a successful retry clears the error", !textOf(brokenSettings).includes("读取开机自启动状态失败"), textOf(brokenSettings));
+
+// --- the corner button is a glyph, and it can follow a theme plugin --------
+render(Settings);
+await settle();
+settings = render(Settings);
+const accentChips = byClass(settings, "dsc-accent-chip");
+check("the accent choice is offered", accentChips.length === 2, accentChips.length);
+check("the accent chips are labelled", accentChips.map(textOf).join(",") === "跟随主题,跟随插件", accentChips.map(textOf).join(","));
+check("the harness accent is the default", accentChips[0].props["data-active"] === "true", accentChips[0].props["data-active"]);
+
+accentChips[1].props.onClick();
+settings = render(Settings);
+check("picking the plugin accent marks it", byClass(settings, "dsc-accent-chip")[1].props["data-active"] === "true", "marks");
+
+// No skin on the page yet: the button keeps the harness accent.
+// Rendering the settings page tore down the panel's listeners, so the panel is
+// re-mounted here to pick the stored preference up again.
+hookStores.delete(Panel);
+render(Panel);
+await settle();
+let themed = render(Panel);
+check("without a skin the accent is left to the theme", themed.props.style === undefined || themed.props.style["--dsc-accent"] === undefined, JSON.stringify(themed.props.style));
+
+// dsh-claude-style is installed: its own orange wins.
+skinAttrs.add("data-dsh-claude-style");
+render(Panel);
+await settle();
+themed = render(Panel);
+check("the claude skin hands over its accent", themed.props.style !== undefined && themed.props.style["--dsc-accent"] === "#d97757", JSON.stringify(themed.props.style));
+
+// And the corner button itself carries no text label any more.
+const plainIcon = byClass(themed, "dsc-icon")[0];
+check("the corner button is glyph only", plainIcon !== undefined && textOf(plainIcon) === "", plainIcon && textOf(plainIcon));
+check("the corner button carries only the glyph and its dot", plainIcon !== undefined && plainIcon.children.length === 2 && plainIcon.children[1].props.className === "dsc-badge", plainIcon && plainIcon.children.length);
 
 rmSync(root, { recursive: true, force: true });
 

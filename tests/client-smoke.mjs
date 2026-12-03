@@ -266,6 +266,10 @@ const pluginCss = styleTags.length === 1 ? styleTags[0].textContent : "";
 check("the number field inherits a themed text colour", /\.dsc-num\{[^}]*color:var\(--dsw-alias-label-primary/.test(pluginCss), pluginCss.slice(0, 200));
 check("no rule paints a hard white background", /background:#(?:fff|ffffff)\b/.test(pluginCss) === false, (pluginCss.match(/background:#(?:fff|ffffff)\b/g) || []).join(","));
 check("the runtime facts are a grid", pluginCss.includes(".dsc-facts{display:grid"));
+// The corner control is a pill around one glyph: no text, but not a square.
+check("the corner button is a pill", /\.dsc-icon\{[^}]*width:34px/.test(pluginCss) && /\.dsc-icon\{[^}]*border-radius:9px/.test(pluginCss), pluginCss.slice(0, 200));
+check("the corner button has no label rule", pluginCss.includes(".dsc-icon-label") === false);
+check("the corner button takes an accent hook", /\.dsc-icon\{[^}]*color:var\(--dsc-accent,var\(--dsw-accent-strong/.test(pluginCss), pluginCss.slice(0, 300));
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
