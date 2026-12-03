@@ -63,13 +63,16 @@
 
 ### 设置页
 
-宿主 Settings 里会多出一页「服务控制」，三项设置：
+宿主 Settings 里会多出一页「服务控制」：顶部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮，下面是三项设置。
 
 | 设置 | 存在哪 | 说明 |
 | --- | --- | --- |
 | **开机自启动** | 宿主 | 勾上后写入 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\dsh-service-panel.cmd`，内容就是当前这条启动命令；关掉即删除该文件 |
 | **重启页面倒计时** | 浏览器 | 重启成功后本页保留的秒数（1–30，默认 5），到点卡片转为「服务已重启」 |
 | **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一 |
+
+运行信息来自宿主的 `status` 接口，与浮层卡片同一份数据；「检查更新」只做一次 `npm view` 查询，不改动任何文件。
+有新版本时给出「发现新版本 x → y」，并提示到浮层卡片里点「更新并重启」。
 
 - 开机自启动**只碰这一个 .cmd 文件**：不写注册表、不建计划任务、不扫进程；非 Windows 平台直接显示「当前平台不支持」
 - 倒计时与图标存在 `localStorage`，只影响当前浏览器，不落宿主
@@ -142,8 +145,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.4.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.4.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.5.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.5.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。

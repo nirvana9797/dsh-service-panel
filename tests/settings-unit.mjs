@@ -240,6 +240,18 @@ const fetchStub = async function (url, init) {
 			action: "set-autostart",
 			autostart: { supported: true, enabled: body.payload.enabled === true, path: "C:/Startup/dsh-service-panel.cmd", command: '"node" "dsh" "web"' }
 		};
+	} else if (body.method === "check-update") {
+		result = {
+			ok: true,
+			update: {
+				installed: "0.3.0",
+				latest: "0.4.0",
+				updateAvailable: true,
+				distTag: "latest",
+				package: "@deepseek-ai/dsh",
+				checkedAt: "2026-12-03T06:00:00.000Z"
+			}
+		};
 	} else {
 		result = {
 			ok: true,
@@ -329,6 +341,26 @@ check("the settings page has three rows", byClass(settings, "dsc-set-row").lengt
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
+
+// The version block reads the same status call the autostart row uses.
+const facts = byClass(settings, "dsc-fact");
+check("the build block lists runtime facts", facts.length === 6, facts.length);
+const factText = facts.map(textOf).join(" | ");
+check("the build block names the version", factText.includes("版本") && factText.includes("0.3.0"), factText);
+check("the build block names node", factText.includes("Node") && factText.includes("v26.13.1"), factText);
+check("the build block names the port", factText.includes("端口") && factText.includes("18082"), factText);
+check("the build block names the pid", factText.includes("4242"), factText);
+check("the build block names uptime", factText.includes("已运行") && factText.includes("1 分"), factText);
+check("the build block names the profile", factText.includes("配置") && factText.includes("web"), factText);
+
+const checkButton = byClass(settings, "dsc-btn-inline")[0];
+check("the build block offers an update check", checkButton !== undefined && textOf(checkButton) === "检查更新", checkButton && textOf(checkButton));
+checkButton.props.onClick();
+await settle();
+settings = render(Settings);
+check("the update check asks the host", rpcCalls.some((item) => item.method === "check-update"), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("a newer build is announced", textOf(settings).includes("发现新版本 0.3.0 → 0.4.0"), textOf(settings));
+check("a newer build is highlighted", byClass(settings, "dsc-accent").length === 1, byClass(settings, "dsc-accent").length);
 
 const toggle = byClass(settings, "dsc-toggle")[0];
 check("autostart is a toggle", toggle !== undefined && toggle.type === "button", toggle && toggle.type);
