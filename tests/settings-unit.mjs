@@ -180,12 +180,21 @@ const documentStub = {
 	addEventListener() {},
 	removeEventListener() {}
 };
+let copiedText = "";
 const windowStub = {
 	__ModuleLoader__: { load(registered) { entry = registered; } },
 	addEventListener() {},
 	removeEventListener() {},
 	innerWidth: 1440,
-	innerHeight: 900
+	innerHeight: 900,
+	navigator: {
+		clipboard: {
+			writeText(text) {
+				copiedText = text;
+				return Promise.resolve();
+			}
+		}
+	}
 };
 
 /** A working localStorage so a preference survives the re-render. */
@@ -237,6 +246,7 @@ const react = {
 	}
 };
 
+const diagnosticsText = "dsh-service-panel diagnostics\nplugin: 0.5.5\nharness: 0.3.0\nmemory: rss=1 heapUsed=2 heapTotal=3\n";
 const rpcCalls = [];
 const fetchStub = async function (url, init) {
 	const body = JSON.parse(init.body);
@@ -272,6 +282,8 @@ const fetchStub = async function (url, init) {
 				checkedAt: "2026-12-03T06:00:00.000Z"
 			}
 		};
+	} else if (body.method === "diagnostics") {
+		result = { ok: true, text: diagnosticsText, filename: "dsh-service-panel-diagnostics.txt" };
 	} else {
 		result = {
 			ok: true,
@@ -358,10 +370,11 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has four rows", byClass(settings, "dsc-set-row").length === 4, byClass(settings, "dsc-set-row").length);
+check("the settings page has five rows", byClass(settings, "dsc-set-row").length === 5, byClass(settings, "dsc-set-row").length);
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
+check("diagnostics is named", textOf(settings).includes("诊断信息"), textOf(settings));
 
 // The runtime facts card is a footnote, so it sits below every preference row.
 const settingsKids = settings.children.filter((child) => child !== null && child !== undefined);
@@ -407,7 +420,7 @@ check("an available update takes over the pill", textOf(checkedPill) === "v0.5.5
 check("an available update is flagged on the pill", checkedPill.props["data-state"] === "update", checkedPill.props["data-state"]);
 check("a newer plugin build is announced", textOf(settings).includes("插件有新版本 0.5.5 → 0.6.0"), textOf(settings));
 
-const checkButton = byClass(settings, "dsc-btn-inline")[0];
+const checkButton = byClass(byClass(settings, "dsc-set-info")[0], "dsc-btn-inline")[0];
 check("the build block offers an update check", checkButton !== undefined && textOf(checkButton) === "检查更新", checkButton && textOf(checkButton));
 checkButton.props.onClick();
 await settle();
@@ -600,6 +613,17 @@ check("the settings page shows the resolved accent", resolved.length === 1 && te
 const plainIcon = byClass(themed, "dsc-icon")[0];
 check("the corner button is glyph only", plainIcon !== undefined && textOf(plainIcon) === "", plainIcon && textOf(plainIcon));
 check("the corner button carries only the glyph and its dot", plainIcon !== undefined && plainIcon.children.length === 2 && plainIcon.children[1].props.className === "dsc-badge", plainIcon && plainIcon.children.length);
+
+// --- diagnostics copy -------------------------------------------------------
+const copyButton = byClass(themedSettings, "dsc-btn-inline").filter((item) => textOf(item) === "复制诊断信息")[0];
+check("diagnostics offers a copy button", copyButton !== undefined && copyButton.type === "button", copyButton && textOf(copyButton));
+copiedText = "";
+copyButton.props.onClick();
+await settle();
+const copiedSettings = render(Settings);
+check("diagnostics asks the host", rpcCalls.some((item) => item.method === "diagnostics"), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("the report is written to the clipboard", copiedText === diagnosticsText, copiedText);
+check("a successful copy is confirmed", textOf(copiedSettings).includes("已复制（" + diagnosticsText.length + " 字符）"), textOf(copiedSettings));
 
 rmSync(root, { recursive: true, force: true });
 

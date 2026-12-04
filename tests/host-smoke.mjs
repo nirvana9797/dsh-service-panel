@@ -116,6 +116,19 @@ check("status reports cpu use", status.resources && typeof status.resources.cpuP
 check("status has no pending action yet", status.pending === null, status.pending);
 check("status is not cached", statusRes.headers["cache-control"] === "no-store", statusRes.headers);
 
+// --- diagnostics -------------------------------------------------------------
+const diagRes = await call("POST", "diagnostics");
+check("diagnostics answers 200", diagRes.statusCode === 200, diagRes.statusCode);
+const diagBody = JSON.parse(diagRes.body);
+check("diagnostics result is ok", diagBody.result && diagBody.result.ok === true, diagBody.result);
+const diagText = diagBody.result && diagBody.result.text;
+check("diagnostics is plain text", typeof diagText === "string" && diagText.startsWith("dsh-service-panel diagnostics\n"), diagText && diagText.slice(0, 80));
+check("diagnostics names versions", typeof diagText === "string" && diagText.includes("plugin: ") && diagText.includes("harness: "), diagText && diagText.slice(0, 200));
+check("diagnostics reports resources", typeof diagText === "string" && diagText.includes("memory: rss=") && diagText.includes("cpuPercent: "), diagText && diagText.slice(0, 300));
+check("diagnostics includes history", typeof diagText === "string" && diagText.includes("history:\n"), diagText && diagText.slice(-200));
+check("diagnostics never copies the command line", typeof diagText === "string" && !diagText.includes("argv:") && !diagText.includes('"command"') && !diagText.includes("--token"), diagText && diagText.slice(0, 200));
+check("diagnostics offers a filename", diagBody.result && diagBody.result.filename === "dsh-service-panel-diagnostics.txt", diagBody.result && diagBody.result.filename);
+
 // --- unknown endpoint --------------------------------------------------------
 const unknownRes = await call("POST", "nope");
 const unknown = JSON.parse(unknownRes.body).result;

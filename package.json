@@ -1,7 +1,7 @@
 {
   "name": "dsh-service-panel",
-  "version": "0.6.3",
-  "description": "One-click restart, stop and update check for the DeepSeek Harness Web service.",
+  "version": "0.7.0",
+  "description": "One-click restart, stop, diagnostics and update check for the DeepSeek Harness Web service.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
