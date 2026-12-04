@@ -134,9 +134,13 @@ check("malformed json keeps the envelope", bad.type === "server-response", bad.t
 check("malformed json reports bad-request", bad.result.error.code === "bad-request", bad.result.error);
 
 // --- oversized body ----------------------------------------------------------
-const hugeRes = await call("POST", "status", undefined, JSON.stringify({ pad: "x".repeat(20 * 1024) }));
+const hugeReq = makeRequest("POST", "/dsh-service-panel/status", JSON.stringify({ pad: "x".repeat(20 * 1024) }));
+const hugeRes = makeResponse();
+await handler(hugeReq, hugeRes);
 const huge = JSON.parse(hugeRes.body);
+check("oversized body answers 413", hugeRes.statusCode === 413, hugeRes.statusCode);
 check("oversized body is refused", huge.result.error.code === "bad-request", huge.result.error);
+check("refusing an oversized body keeps the socket alive", hugeReq.destroyed === false, hugeReq.destroyed);
 
 // --- untrusted origin --------------------------------------------------------
 rejection = 401;

@@ -147,6 +147,7 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo }) {
 	check(label + ": helper finished", log.includes("helper finished"), log);
 	check(label + ": relaunched process ran", marker.includes("relaunched"), marker);
 	check(label + ": the browser was suppressed, not launched", log.includes("browser suppressed") && !log.includes("browser opened at"), log.slice(-400));
+	check(label + ": the plan file is removed once it is read", existsSync(planPath) === false, planPath);
 	if (mode === "stubborn") {
 		check(label + ": stubborn process was force-stopped", log.includes("force-stopped") || log.includes("forcing termination"), log);
 	}

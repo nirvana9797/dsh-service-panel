@@ -6,7 +6,7 @@
  * a finished helper, an aborted helper with each stable code, a crashed helper,
  * a missing log, a failed update, and a stuck old process.
  */
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,7 +15,7 @@ import { join } from "node:path";
 const root = mkdtempSync(join(tmpdir(), "dsc-history-"));
 process.env.LOCALAPPDATA = root;
 
-const { diagnose, patchEntry, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
+const { diagnose, patchEntry, pruneRestartFiles, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
 	await import("../lib/history.js");
 
 const failures = [];
@@ -28,6 +28,12 @@ check("state dir follows LOCALAPPDATA", stateDir() === join(root, "dsh-service-p
 function reset() {
 	rmSync(join(root, "dsh-service-panel"), { recursive: true, force: true });
 	mkdirSync(join(root, "dsh-service-panel"), { recursive: true });
+}
+
+/** A boot-time view: settle what the previous process left, then read. */
+function bootSummary() {
+	settleHistory();
+	return summarizeHistory();
 }
 
 function writeLog(name, lines) {
@@ -55,7 +61,7 @@ const okEntry = recordEntry({ id: "r1", at: new Date(Date.now() - 5000).toISOStr
 check("recorded entry is stored", readHistory().entries.length === 1, readHistory());
 check("recordEntry returns the entry", okEntry.id === "r1", okEntry);
 
-let summary = summarizeHistory();
+let summary = bootSummary();
 check("finished helper settles as relaunched", summary.lastRestart.outcome === "relaunched", summary.lastRestart);
 check("a success carries no diagnosis", summary.diagnosis === null, summary.diagnosis);
 check("a success leaves no failure streak", summary.failureStreak === 0, summary.failureStreak);
@@ -65,7 +71,7 @@ check("a settled entry records its duration", typeof summary.lastRestart.duratio
 reset();
 const logAbort = writeLog("abort.log", ["helper started for pid 1 on port 18082", "aborted: [node-missing] node binary is missing: /nope"]);
 recordEntry({ id: "r2", at: new Date().toISOString(), action: "restart", trigger: "manual", ok: true, log: logAbort });
-summary = summarizeHistory();
+summary = bootSummary();
 check("aborted helper settles as failed", summary.lastRestart.outcome === "failed", summary.lastRestart);
 check("the abort code is kept as the detail", summary.lastRestart.detail === "node-missing", summary.lastRestart.detail);
 check("a launch path change is diagnosed", summary.diagnosis !== null && summary.diagnosis.code === "launch-path-changed", summary.diagnosis);
@@ -97,7 +103,7 @@ check("no entry means no diagnosis", diagnose(null) === null, diagnose(null));
 reset();
 const logCrash = writeLog("crash.log", ["helper started for pid 1 on port 18082", "helper crashed: spawn ENOENT"]);
 recordEntry({ id: "r3", at: new Date().toISOString(), action: "restart", ok: true, log: logCrash });
-summary = summarizeHistory();
+summary = bootSummary();
 check("a crashed helper settles as failed", summary.lastRestart.outcome === "failed", summary.lastRestart);
 check("a crash is reported as helper-crashed", summary.lastRestart.detail === "helper-crashed", summary.lastRestart.detail);
 
@@ -105,14 +111,14 @@ check("a crash is reported as helper-crashed", summary.lastRestart.detail === "h
 reset();
 const logPartial = writeLog("partial.log", ["helper started for pid 1 on port 18082", "old process 1 is gone after 900ms"]);
 recordEntry({ id: "r4", at: new Date().toISOString(), action: "restart", ok: true, log: logPartial });
-summary = summarizeHistory();
+summary = bootSummary();
 check("a half written log settles as unknown", summary.lastRestart.outcome === "unknown", summary.lastRestart);
 check("a half written log explains itself", summary.lastRestart.detail === "log-incomplete", summary.lastRestart.detail);
 
 // --- a missing log -----------------------------------------------------------
 reset();
 recordEntry({ id: "r5", at: new Date().toISOString(), action: "restart", ok: true, log: join(root, "dsh-service-panel", "absent.log") });
-summary = summarizeHistory();
+summary = bootSummary();
 check("a missing log settles as unknown", summary.lastRestart.outcome === "unknown", summary.lastRestart);
 check("a missing log is named", summary.lastRestart.detail === "log-missing", summary.lastRestart.detail);
 
@@ -120,14 +126,14 @@ check("a missing log is named", summary.lastRestart.detail === "log-missing", su
 reset();
 const logUpdate = writeLog("update.log", ["helper started for pid 1 on port 18082", "installing @deepseek-ai/dsh@9.9.9", "update failed (code 1): boom", "aborted: [relaunch-failed] relaunch failed: boom"]);
 recordEntry({ id: "r6", at: new Date().toISOString(), action: "restart", ok: true, update: "9.9.9", log: logUpdate });
-summary = summarizeHistory();
+summary = bootSummary();
 check("an update failure is recorded on the entry", summary.lastRestart.updateFailed === true, summary.lastRestart);
 check("an update failure wins the diagnosis", summary.diagnosis.code === "update-failed", summary.diagnosis);
 
 // --- a stop settles as stopped ----------------------------------------------
 reset();
 recordEntry({ id: "s1", at: new Date().toISOString(), action: "stop", trigger: "manual", ok: true });
-summary = summarizeHistory();
+summary = bootSummary();
 check("a stop settles as stopped", summary.entries[0].outcome === "stopped", summary.entries[0]);
 check("a stop is not a restart", summary.lastRestart === null, summary.lastRestart);
 
@@ -145,7 +151,7 @@ const logFail = writeLog("fail.log", ["helper started for pid 1 on port 18082", 
 for (const id of ["f1", "f2", "f3"]) {
 	recordEntry({ id: id, at: new Date().toISOString(), action: "restart", ok: true, log: logFail });
 }
-summary = summarizeHistory();
+summary = bootSummary();
 check("three failures in a row are a streak", summary.failureStreak === 3, summary.failureStreak);
 check("a streak still shows the diagnosis", summary.diagnosis !== null && summary.diagnosis.code === "old-process-stuck", summary.diagnosis);
 
@@ -159,7 +165,7 @@ reset();
 for (let index = 0; index < 14; index += 1) {
 	recordEntry({ id: "e" + index, at: new Date(Date.now() + index).toISOString(), action: "stop", ok: true });
 }
-summary = summarizeHistory();
+summary = bootSummary();
 check("the projection is capped at ten", summary.entries.length === 10, summary.entries.length);
 check("the projection is newest first", summary.entries[0].id === "e13", summary.entries[0].id);
 
@@ -167,7 +173,7 @@ check("the projection is newest first", summary.entries[0].id === "e13", summary
 reset();
 const logTag = writeLog("tag.log", ["helper started for pid 1 on port 18082", "[llm-deepseek-api-key] model listing skipped", "relaunched pid 2", "helper finished"]);
 recordEntry({ id: "t1", at: new Date(Date.now() - 5000).toISOString(), action: "restart", ok: true, log: logTag });
-summary = summarizeHistory();
+summary = bootSummary();
 check("a bracketed tag is not taken as the settle time", summary.lastRestart.settledAt !== "llm-deepseek-api-key", summary.lastRestart.settledAt);
 check("the settle time is a real timestamp", Number.isFinite(Date.parse(summary.lastRestart.settledAt)), summary.lastRestart.settledAt);
 check("a tag line still settles the duration", typeof summary.lastRestart.durationMs === "number", summary.lastRestart.durationMs);
@@ -178,9 +184,50 @@ const logHeal = writeLog("heal.log", ["helper started for pid 1 on port 18082", 
 const state = readHistory();
 state.entries.push({ id: "h1", at: new Date(Date.now() - 5000).toISOString(), action: "restart", ok: true, log: logHeal, outcome: "relaunched", settledAt: "llm-deepseek-api-key", durationMs: null });
 writeFileSync(join(root, "dsh-service-panel", "history.json"), JSON.stringify(state, null, 2), "utf8");
-summary = summarizeHistory();
+summary = bootSummary();
 check("a poisoned settle time is replaced", summary.lastRestart.settledAt !== "llm-deepseek-api-key", summary.lastRestart.settledAt);
 check("a healed entry gains its duration", typeof summary.lastRestart.durationMs === "number", summary.lastRestart.durationMs);
+
+// --- a live process never settles its own pending entries -------------------
+reset();
+const future = new Date(Date.now() + 60000).toISOString();
+recordEntry({ id: "p1", at: new Date().toISOString(), action: "stop", ok: true, mode: "delay", dueAt: future });
+summary = summarizeHistory();
+check("a pending scheduled stop stays pending while the process runs", summary.entries[0].outcome === null, summary.entries[0]);
+const liveLog = writeLog("live.log", ["helper started for pid 1 on port 18082"]);
+recordEntry({ id: "p2", at: new Date().toISOString(), action: "restart", ok: true, log: liveLog });
+summary = summarizeHistory();
+check("a restart in flight is not settled from a half-written log", summary.lastRestart.outcome === null, summary.lastRestart);
+summary = bootSummary();
+const byId = {};
+for (const entry of summary.entries) byId[entry.id] = entry;
+check("an unfired scheduled stop is cancelled at boot", byId.p1.outcome === "cancelled" && byId.p1.detail === "never-fired", byId.p1);
+check("a half-written log is unknown at boot", byId.p2.outcome === "unknown" && byId.p2.detail === "log-incomplete", byId.p2);
+
+// --- a fired scheduled stop settles as stopped ------------------------------
+reset();
+recordEntry({ id: "p3", at: new Date(Date.now() - 5000).toISOString(), action: "stop", ok: true, mode: "delay", dueAt: new Date().toISOString(), firedAt: new Date().toISOString() });
+summary = bootSummary();
+check("a scheduled stop that fired settles as stopped", summary.entries[0].outcome === "stopped", summary.entries[0]);
+
+// --- old restart plans are pruned, unrelated files are kept -----------------
+reset();
+const statePath = join(root, "dsh-service-panel");
+const oldPlan = join(statePath, "restart-old.json");
+const oldLog = join(statePath, "restart-old.log");
+const newPlan = join(statePath, "restart-new.json");
+const keepFile = join(statePath, "history.json");
+writeFileSync(oldPlan, "{}", "utf8");
+writeFileSync(oldLog, "", "utf8");
+writeFileSync(newPlan, "{}", "utf8");
+writeFileSync(keepFile, "{}", "utf8");
+const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+utimesSync(oldPlan, eightDaysAgo, eightDaysAgo);
+utimesSync(oldLog, eightDaysAgo, eightDaysAgo);
+const pruned = pruneRestartFiles(statePath, 7 * 24 * 60 * 60 * 1000);
+check("old restart plans are pruned", pruned === 2, pruned);
+check("a recent restart plan is kept", existsSync(newPlan), newPlan);
+check("the history file is never pruned", existsSync(keepFile), keepFile);
 
 rmSync(root, { recursive: true, force: true });
 

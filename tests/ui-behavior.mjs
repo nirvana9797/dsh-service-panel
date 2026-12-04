@@ -453,6 +453,13 @@ check("a scheduled stop can be cancelled", cancelScheduled !== null, textOf(card
 cancelScheduled.props.onClick();
 await settle();
 check("cancelling asks the host", rpcCalls.some((call) => call.method === "cancel-stop"), JSON.stringify(rpcCalls.map((c) => c.method)));
+
+server.scheduledStop = { dueAt: null, mode: "idle", waitForIdle: true, force: false, trigger: "manual" };
+await refresh();
+card = render();
+const idleStopText = textOf(card);
+check("an idle-pending stop says it waits for the work to finish", idleStopText.includes("任务全部结束后会自动关闭服务"), idleStopText);
+check("an idle-pending stop does not claim zero tasks", idleStopText.includes("0 个任务") === false, idleStopText);
 server.scheduledStop = null;
 await refresh();
 
