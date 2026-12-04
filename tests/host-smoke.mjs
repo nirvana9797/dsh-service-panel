@@ -111,6 +111,7 @@ check("status reports the port from the origin", status.port === 18099, status.p
 check("status reports the origin", status.origin === "http://127.0.0.1:18099", status.origin);
 check("status reports node", typeof status.node === "string" && status.node.length > 0, status.node);
 check("status reports uptime", typeof status.uptimeSec === "number" && status.uptimeSec >= 0, status.uptimeSec);
+check("status reports the log folder", typeof status.logsPath === "string" && status.logsPath.endsWith("logs"), status.logsPath);
 check("status reports memory use", status.resources && typeof status.resources.rssBytes === "number" && status.resources.rssBytes > 0, status.resources);
 check("status reports cpu use", status.resources && typeof status.resources.cpuPercent === "number" && status.resources.cpuPercent >= 0, status.resources);
 check("status has no pending action yet", status.pending === null, status.pending);
@@ -125,6 +126,7 @@ const diagText = diagBody.result && diagBody.result.text;
 check("diagnostics is plain text", typeof diagText === "string" && diagText.startsWith("dsh-service-panel diagnostics\n"), diagText && diagText.slice(0, 80));
 check("diagnostics names versions", typeof diagText === "string" && diagText.includes("plugin: ") && diagText.includes("harness: "), diagText && diagText.slice(0, 200));
 check("diagnostics reports resources", typeof diagText === "string" && diagText.includes("memory: rss=") && diagText.includes("cpuPercent: "), diagText && diagText.slice(0, 300));
+check("diagnostics names the log folder", typeof diagText === "string" && diagText.includes("logs: " + status.logsPath), diagText && diagText.slice(0, 300));
 check("diagnostics includes history", typeof diagText === "string" && diagText.includes("history:\n"), diagText && diagText.slice(-200));
 check("diagnostics never copies the command line", typeof diagText === "string" && !diagText.includes("argv:") && !diagText.includes('"command"') && !diagText.includes("--token"), diagText && diagText.slice(0, 200));
 check("diagnostics offers a filename", diagBody.result && diagBody.result.filename === "dsh-service-panel-diagnostics.txt", diagBody.result && diagBody.result.filename);

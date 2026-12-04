@@ -284,6 +284,8 @@ const fetchStub = async function (url, init) {
 		};
 	} else if (body.method === "diagnostics") {
 		result = { ok: true, text: diagnosticsText, filename: "dsh-service-panel-diagnostics.txt" };
+	} else if (body.method === "open-logs") {
+		result = { ok: true, action: "open-logs", path: "C:/Users/test/.dsh/logs" };
 	} else {
 		result = {
 			ok: true,
@@ -293,6 +295,7 @@ const fetchStub = async function (url, init) {
 				origin: "http://127.0.0.1:18082",
 				version: "0.3.0",
 				pluginVersion: "0.5.5",
+				logsPath: "C:/Users/test/.dsh/logs",
 				node: "26.13.1",
 				uptimeSec: 60,
 				platform: "win32",
@@ -370,11 +373,13 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has five rows", byClass(settings, "dsc-set-row").length === 5, byClass(settings, "dsc-set-row").length);
+check("the settings page has six rows", byClass(settings, "dsc-set-row").length === 6, byClass(settings, "dsc-set-row").length);
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
 check("diagnostics is named", textOf(settings).includes("诊断信息"), textOf(settings));
+check("the log folder is named", textOf(settings).includes("日志目录"), textOf(settings));
+check("the log folder shows its path", textOf(settings).includes("C:/Users/test/.dsh/logs"), textOf(settings));
 
 // The runtime facts card is a footnote, so it sits below every preference row.
 const settingsKids = settings.children.filter((child) => child !== null && child !== undefined);
@@ -624,6 +629,15 @@ const copiedSettings = render(Settings);
 check("diagnostics asks the host", rpcCalls.some((item) => item.method === "diagnostics"), JSON.stringify(rpcCalls.map((item) => item.method)));
 check("the report is written to the clipboard", copiedText === diagnosticsText, copiedText);
 check("a successful copy is confirmed", textOf(copiedSettings).includes("已复制（" + diagnosticsText.length + " 字符）"), textOf(copiedSettings));
+
+// --- opening the log folder -------------------------------------------------
+const logsButton = byClass(themedSettings, "dsc-btn-inline").filter((item) => textOf(item) === "打开目录")[0];
+check("the log folder offers an open button", logsButton !== undefined && logsButton.type === "button", logsButton && textOf(logsButton));
+logsButton.props.onClick();
+await settle();
+const openedSettings = render(Settings);
+check("opening the log folder asks the host", rpcCalls.some((item) => item.method === "open-logs"), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("a successful open is confirmed", textOf(openedSettings).includes("已打开日志目录"), textOf(openedSettings));
 
 rmSync(root, { recursive: true, force: true });
 

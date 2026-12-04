@@ -205,6 +205,8 @@ const fetchStub = async function (url, init) {
 				port: 18082,
 				origin: "http://127.0.0.1:18082",
 				version: "0.2.2-rc.5",
+				pluginVersion: "0.5.5",
+				logsPath: "C:/Users/test/.dsh/logs",
 				node: "26.13.1",
 				uptimeSec: server.uptimeSec,
 				resources: server.resources,
@@ -476,7 +478,7 @@ await refresh();
 // --- the diagnosis banner names the cause ----------------------------------
 server.history = {
 	entries: [],
-	lastRestart: { id: "h1", action: "restart", outcome: "failed", detail: "node-missing", updateFailed: false },
+	lastRestart: { id: "h1", action: "restart", outcome: "failed", detail: "node-missing", updateFailed: false, durationMs: 45000, trigger: "manual" },
 	failureStreak: 2,
 	diagnosis: { code: "launch-path-changed", message: "the recorded node binary or harness entry no longer exists", hint: "reinstall" }
 };
@@ -484,6 +486,8 @@ await refresh();
 card = render();
 check("a failed restart is reported as a row", textOf(card).includes("上次重启"), textOf(card));
 check("a failed restart is labelled", textOf(card).includes("失败"), textOf(card));
+check("a restart reports how long it took", textOf(card).includes("用时 45.0 秒"), textOf(card));
+check("a restart reports what triggered it", textOf(card).includes("手动"), textOf(card));
 check("the diagnosis names the cause", textOf(card).includes("记录的 node 或入口路径已不存在"), textOf(card));
 check("a repeated failure shows the streak", textOf(card).includes("2"), textOf(card));
 server.history = null;
