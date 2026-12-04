@@ -111,6 +111,8 @@ check("status reports the port from the origin", status.port === 18099, status.p
 check("status reports the origin", status.origin === "http://127.0.0.1:18099", status.origin);
 check("status reports node", typeof status.node === "string" && status.node.length > 0, status.node);
 check("status reports uptime", typeof status.uptimeSec === "number" && status.uptimeSec >= 0, status.uptimeSec);
+check("status reports memory use", status.resources && typeof status.resources.rssBytes === "number" && status.resources.rssBytes > 0, status.resources);
+check("status reports cpu use", status.resources && typeof status.resources.cpuPercent === "number" && status.resources.cpuPercent >= 0, status.resources);
 check("status has no pending action yet", status.pending === null, status.pending);
 check("status is not cached", statusRes.headers["cache-control"] === "no-store", statusRes.headers);
 

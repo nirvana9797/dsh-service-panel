@@ -123,6 +123,7 @@ const react = {
 const server = {
 	online: true,
 	uptimeSec: 3725,
+	resources: { rssBytes: 134217728, heapUsedBytes: 67108864, heapTotalBytes: 100663296, cpuPercent: 2.5, sampledAt: "2026-12-03T00:00:00.000Z" },
 	updateAvailable: false,
 	latest: "0.2.2-rc.5",
 	active: [],
@@ -206,6 +207,7 @@ const fetchStub = async function (url, init) {
 				version: "0.2.2-rc.5",
 				node: "26.13.1",
 				uptimeSec: server.uptimeSec,
+				resources: server.resources,
 				platform: "win32",
 				cwd: "C:/work",
 				profile: "web",
@@ -336,6 +338,14 @@ await refresh();
 render();
 check("uptime renders seconds only", textOf(render()).includes("42 秒"), textOf(render()));
 server.uptimeSec = 3725;
+await refresh();
+check("memory is shown in MB", textOf(render()).includes("128 MB"), textOf(render()));
+check("cpu is shown as a percentage", textOf(render()).includes("2.5%"), textOf(render()));
+server.resources = { rssBytes: 2684354560, heapUsedBytes: 67108864, heapTotalBytes: 100663296, cpuPercent: 12.34, sampledAt: "2026-12-03T00:00:00.000Z" };
+await refresh();
+check("large memory is shown in GB", textOf(render()).includes("2.5 GB"), textOf(render()));
+check("cpu keeps one decimal", textOf(render()).includes("12.3%"), textOf(render()));
+server.resources = { rssBytes: 134217728, heapUsedBytes: 67108864, heapTotalBytes: 100663296, cpuPercent: 2.5, sampledAt: "2026-12-03T00:00:00.000Z" };
 await refresh();
 render();
 
