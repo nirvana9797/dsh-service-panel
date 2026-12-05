@@ -43,11 +43,21 @@ if (windows) {
 	check("the shortcut repeats every argument", command.includes('"C:\\dsh\\bin.js" "web"'), command);
 	check("the shortcut uses cmd line endings", command.endsWith("\r\n"), JSON.stringify(command.slice(-4)));
 
+	const noBrowser = buildCommand({ ...launch, openBrowser: false });
+	check("the browser can be left closed", noBrowser.includes('"--no-open"'), noBrowser);
+	const withBrowser = buildCommand({ ...launch, openBrowser: true, args: launch.args.concat("--no-open") });
+	check("the browser choice removes an old --no-open", withBrowser.includes("--no-open") === false, withBrowser);
+
 	const on = writeAutostart(true, launch);
 	check("enabling writes the shortcut", existsSync(path), path);
 	check("enabling reports the new state", on.enabled === true && on.supported === true, JSON.stringify(on));
 	check("the stored command is readable", typeof on.command === "string" && on.command.includes("bin.js"), on.command);
 	check("the file holds exactly the built command", readFileSync(path, "utf8") === command, "content differs");
+
+	const quiet = writeAutostart(true, { ...launch, openBrowser: false });
+	check("the shortcut records a closed browser", quiet.openBrowser === false && quiet.command.includes('"--no-open"'), JSON.stringify(quiet));
+	const loud = writeAutostart(true, { ...launch, openBrowser: true });
+	check("the shortcut records an open browser", loud.openBrowser === true && loud.command.includes("--no-open") === false, JSON.stringify(loud));
 
 	const off = writeAutostart(false, launch);
 	check("disabling deletes the shortcut", existsSync(path) === false, path);
@@ -146,6 +156,12 @@ if (windows) {
 	check("the host writes the shortcut", enabled.ok === true && enabled.autostart.enabled === true, JSON.stringify(enabled));
 	check("the host reports the shortcut path", typeof enabled.autostart.path === "string" && enabled.autostart.path.includes("dsh-service-panel.cmd"), JSON.stringify(enabled.autostart));
 	check("the host repeats its own command line", typeof enabled.autostart.command === "string" && enabled.autostart.command.includes(process.argv[1] || "node"), enabled.autostart.command);
+	check("autostart defaults to opening the browser", enabled.autostart.openBrowser === true, JSON.stringify(enabled.autostart));
+	const quiet = await call("set-autostart", { enabled: true, openBrowser: false });
+	check("the host stores a closed browser", quiet.ok === true && quiet.autostart.openBrowser === false, JSON.stringify(quiet));
+	check("the closed choice is written as --no-open", typeof quiet.autostart.command === "string" && quiet.autostart.command.includes('"--no-open"'), quiet.autostart.command);
+	const loud = await call("set-autostart", { enabled: true, openBrowser: true });
+	check("the host can reopen the browser", loud.ok === true && loud.autostart.openBrowser === true && loud.autostart.command.includes("--no-open") === false, JSON.stringify(loud));
 	const afterStatus = await call("status");
 	check("status sees the new state", afterStatus.status.autostart.enabled === true, JSON.stringify(afterStatus.status.autostart));
 	check("autostart is logged", logs.some((line) => line.includes("autostart") && line.includes("enabled")), logs.join(" | "));
@@ -253,10 +269,11 @@ const fetchStub = async function (url, init) {
 	rpcCalls.push({ method: body.method, payload: body.payload });
 	let result;
 	if (body.method === "set-autostart") {
+		const openBrowser = body.payload.openBrowser !== false;
 		result = {
 			ok: true,
 			action: "set-autostart",
-			autostart: { supported: true, enabled: body.payload.enabled === true, path: "C:/Startup/dsh-service-panel.cmd", command: '"node" "dsh" "web"' }
+			autostart: { supported: true, enabled: body.payload.enabled === true, openBrowser: openBrowser, path: "C:/Startup/dsh-service-panel.cmd", command: openBrowser ? '"node" "dsh" "web"' : '"node" "dsh" "web" "--no-open"' }
 		};
 	} else if (body.method === "check-plugin-update") {
 		result = {
@@ -303,7 +320,7 @@ const fetchStub = async function (url, init) {
 				profile: "web",
 				argv: [],
 				pending: null,
-				autostart: { supported: true, enabled: false, path: "C:/Startup/dsh-service-panel.cmd", command: null }
+				autostart: { supported: true, enabled: false, openBrowser: true, path: "C:/Startup/dsh-service-panel.cmd", command: null }
 			}
 		};
 	}
@@ -374,6 +391,7 @@ let settings = render(Settings);
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
 check("the settings page has six rows", byClass(settings, "dsc-set-row").length === 6, byClass(settings, "dsc-set-row").length);
+check("the browser choice is hidden while autostart is off", byClass(settings, "dsc-set-subrow").length === 0, byClass(settings, "dsc-set-subrow").length);
 check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
@@ -447,6 +465,18 @@ const onToggle = byClass(settings, "dsc-toggle")[0];
 check("the toggle asks the host", rpcCalls.some((item) => item.method === "set-autostart" && item.payload.enabled === true), JSON.stringify(rpcCalls.map((item) => item.method)));
 check("the toggle turns on", onToggle !== undefined && textOf(onToggle) === "已开启", onToggle && textOf(onToggle));
 check("the toggle is painted on", onToggle !== undefined && onToggle.props["data-on"] === "true", onToggle && onToggle.props["data-on"]);
+
+const browserRow = byClass(settings, "dsc-set-subrow")[0];
+check("the browser choice appears once autostart is on", browserRow !== undefined, browserRow && browserRow.props.className);
+check("the browser choice is named", textOf(settings).includes("启动时打开浏览器"), textOf(settings));
+const browserToggle = byClass(settings, "dsc-toggle")[1];
+check("the browser opens by default", browserToggle !== undefined && textOf(browserToggle) === "已开启", browserToggle && textOf(browserToggle));
+browserToggle.props.onClick();
+await settle();
+settings = render(Settings);
+const closedBrowser = byClass(settings, "dsc-toggle")[1];
+check("the browser toggle asks the host", rpcCalls.some((item) => item.method === "set-autostart" && item.payload.enabled === true && item.payload.openBrowser === false), JSON.stringify(rpcCalls.map((item) => item.payload)));
+check("the browser choice turns off", closedBrowser !== undefined && textOf(closedBrowser) === "已关闭", closedBrowser && textOf(closedBrowser));
 
 const number = byClass(settings, "dsc-num")[0];
 check("the countdown is a number input", number !== undefined && number.type === "input" && number.props.type === "number", number && number.type);
