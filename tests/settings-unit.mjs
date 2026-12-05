@@ -600,6 +600,45 @@ check("clicking an unknown state retries the read", rpcCalls.filter((item) => it
 check("a successful retry shows the real state", retried.props["data-known"] === "true" && textOf(retried) === "已关闭", textOf(retried));
 check("a successful retry clears the error", !textOf(brokenSettings).includes("读取开机自启动状态失败"), textOf(brokenSettings));
 
+// A host that answers with ok:false is not an exception: its own explanation
+// must survive instead of being flattened to a bare "null".
+let refusedStatus = 0;
+const refused = async function (url, init) {
+	const body = JSON.parse(init.body);
+	if (body.method === "status" && refusedStatus < 2) {
+		refusedStatus += 1;
+		return {
+			ok: true,
+			json: async () => ({ type: "server-response", rpcId: body.rpcId, result: { ok: false, error: { code: "busy", message: "host is busy" } } })
+		};
+	}
+	return fetchStub(url, init);
+};
+store.clear();
+let fourth = null;
+new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid-4" }, refused);
+const api4 = entry.factory((name) => {
+	if (name === "react") return react;
+	throw new Error("unexpected require: " + name);
+});
+api4.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			if (options.name === "settings.section") fourth = component;
+			return () => {};
+		}
+	}
+});
+render(fourth);
+await settle();
+const refusedSettings = render(fourth);
+check("a refused status is retried once", refusedStatus === 2, refusedStatus);
+check("a refused status keeps the host message", textOf(refusedSettings).includes("host is busy"), textOf(refusedSettings));
+check("a refused status is explained", textOf(refusedSettings).includes("读取开机自启动状态失败"), textOf(refusedSettings));
+
 // --- the corner button is a glyph, and it can follow a theme plugin --------
 render(Settings);
 await settle();

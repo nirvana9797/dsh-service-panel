@@ -80,7 +80,7 @@ appendFileSync(process.argv[2], "relaunched\\n");
 console.log("dsh web: http://127.0.0.1:" + process.argv[3] + "/?token=test-token");
 `;
 
-async function scenario(label, { mode, update, exitTimeoutMs, returnTo }) {
+async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relativeEntry }) {
 	const dir = mkdtempSync(join(tmpdir(), "dsc-helper-"));
 	const port = await freePort();
 	const logPath = join(dir, "helper.log");
@@ -104,7 +104,7 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo }) {
 	const plan = {
 		pid: victim.pid,
 		node: process.execPath,
-		args: [targetPath, markerPath, String(port)],
+		args: [relativeEntry ? "target.cjs" : targetPath, markerPath, String(port)],
 		cwd: dir,
 		env: { ...process.env, DSH_SERVICE_CONTROL_NO_BROWSER: "1" },
 		port,
@@ -193,9 +193,52 @@ await scenario("failed update", {
 	exitTimeoutMs: 6000,
 });
 await scenario("restored view", { mode: "exit", exitTimeoutMs: 6000, returnTo: "/settings?tab=2#top" });
+await scenario("relative entry", { mode: "exit", exitTimeoutMs: 6000, relativeEntry: true });
+
+// A damaged plan must leave a diagnosable failure instead of a silent crash.
+const brokenDir = mkdtempSync(join(tmpdir(), "dsc-helper-broken-"));
+const brokenPlanPath = join(brokenDir, "restart-broken.json");
+const brokenLogPath = join(brokenDir, "restart-broken.log");
+writeFileSync(brokenPlanPath, "{not json", "utf8");
+const brokenHelper = spawn(process.execPath, [helperPath, brokenPlanPath], { stdio: "ignore" });
+const brokenCode = await new Promise((resolve) => {
+	const timer = setTimeout(() => {
+		brokenHelper.kill();
+		resolve("timeout");
+	}, 10000);
+	brokenHelper.once("exit", (exitCode) => {
+		clearTimeout(timer);
+		resolve(exitCode);
+	});
+});
+const brokenLog = existsSync(brokenLogPath) ? readFileSync(brokenLogPath, "utf8") : "";
+check("a damaged plan exits non-zero", brokenCode !== 0 && brokenCode !== "timeout", brokenCode);
+check("a damaged plan leaves a failure marker", brokenLog.includes("aborted: [plan-invalid]"), brokenLog);
+rmSync(brokenDir, { recursive: true, force: true });
+
+// A syntactically valid but incomplete plan must fail the same readable way.
+const incompleteDir = mkdtempSync(join(tmpdir(), "dsc-helper-incomplete-"));
+const incompletePlanPath = join(incompleteDir, "restart-incomplete.json");
+const incompleteLogPath = join(incompleteDir, "restart-incomplete.log");
+writeFileSync(incompletePlanPath, "{}", "utf8");
+const incompleteHelper = spawn(process.execPath, [helperPath, incompletePlanPath], { stdio: "ignore" });
+const incompleteCode = await new Promise((resolve) => {
+	const timer = setTimeout(() => {
+		incompleteHelper.kill();
+		resolve("timeout");
+	}, 10000);
+	incompleteHelper.once("exit", (exitCode) => {
+		clearTimeout(timer);
+		resolve(exitCode);
+	});
+});
+const incompleteLog = existsSync(incompleteLogPath) ? readFileSync(incompleteLogPath, "utf8") : "";
+check("an incomplete plan exits non-zero", incompleteCode !== 0 && incompleteCode !== "timeout", incompleteCode);
+check("an incomplete plan leaves a failure marker", incompleteLog.includes("aborted: [plan-invalid]"), incompleteLog);
+rmSync(incompleteDir, { recursive: true, force: true });
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);
 }
-console.log("helper smoke: OK (4 scenarios)");
+console.log("helper smoke: OK (5 scenarios)");

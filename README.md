@@ -73,7 +73,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 ### 设置页
 
-宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.10.0`），点它才去 npm 查；查到有新版就地变成 `v0.10.0 → v0.11.0` 并高亮。往下是四项偏好设置（开机自启动里还可再选启动时是否打开浏览器）、一个日志目录入口和一项诊断工具，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
+宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.10.1`），点它才去 npm 查；查到有新版就地变成 `v0.10.1 → v0.11.0` 并高亮。往下是四项偏好设置（开机自启动里还可再选启动时是否打开浏览器）、一个日志目录入口和一项诊断工具，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
 
 | 设置 | 存在哪 | 说明 |
 | --- | --- | --- |
@@ -161,8 +161,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.10.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.10.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.10.1`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.10.1 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -170,7 +170,7 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（10 个套件）
+node tests/run-all.mjs                                  # 离线全套（11 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
@@ -181,9 +181,10 @@ node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端�
 | `activity-unit.mjs` | 活跃探测：running agent / running·stopping job 计入，completed 与 idle 不计，服务缺失时不拦 |
 | `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理 |
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
-| `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**）、**重启进度页与就绪跳转**、**计划文件读后即删** |
+| `helper-smoke.mjs` | 重启 helper 五种场景（正常退出、顽固进程、更新失败、**恢复上次视图**、**相对入口路径**）、**重启进度页与就绪跳转**、**计划文件读后即删**、损坏计划的失败日志 |
 | `progress-page-unit.mjs` | 进度页与本地服务：页面 200 / HTML、状态阶段与 readyUrl、日志路径、未知路径 404、关闭后端口释放 |
 | `host-smoke.mjs` | HTTP 门禁：方法、body 上限（413 且不销毁连接）、畸形 JSON、401/403、未知端点、宿主与插件两条更新检查的失败路径、**status 的资源与日志目录字段**、**诊断信息端点** |
+| `browser-unit.mjs` | 浏览器启动命令：Windows 不经过 cmd.exe、URL 中的 `&` 与 token 完整保留；macOS / Linux 分支 |
 | `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页六项（四项偏好 + 日志目录 + 诊断复制）的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**启动时是否打开浏览器的子开关（命令里 `--no-open` 的增删）**、**图标只画 glyph、主题插件主色接管**、**Star 外链、版本胶囊常显与点它自检**、**打开日志目录**、**诊断信息复制到剪贴板** |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
