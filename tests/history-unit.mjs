@@ -204,6 +204,32 @@ for (const entry of summary.entries) byId[entry.id] = entry;
 check("an unfired scheduled stop is cancelled at boot", byId.p1.outcome === "cancelled" && byId.p1.detail === "never-fired", byId.p1);
 check("a half-written log is unknown at boot", byId.p2.outcome === "unknown" && byId.p2.detail === "log-incomplete", byId.p2);
 
+// --- a live helper keeps its entry open until it finishes -------------------
+reset();
+const logLiveHelper = writeLog("live-helper.log", ["helper started for pid 1 on port 18082"]);
+recordEntry({ id: "p4", at: new Date().toISOString(), action: "restart", ok: true, log: logLiveHelper, helperPid: process.pid });
+summary = bootSummary();
+check("a live helper defers settlement", summary.lastRestart.outcome === null, summary.lastRestart);
+
+// A restarts-only pass never touches scheduled stops recorded by the same boot.
+reset();
+recordEntry({ id: "p5", at: new Date().toISOString(), action: "stop", ok: true, mode: "delay", dueAt: new Date(Date.now() + 60000).toISOString() });
+const logLiveAgain = writeLog("live-again.log", ["helper started for pid 1 on port 18082"]);
+recordEntry({ id: "p6", at: new Date().toISOString(), action: "restart", ok: true, log: logLiveAgain, helperPid: process.pid });
+settleHistory({ restartsOnly: true });
+const rawLive = readHistory();
+const liveById = {};
+for (const entry of rawLive.entries) liveById[entry.id] = entry;
+check("restarts-only leaves a scheduled stop pending", !liveById.p5.outcome, liveById.p5);
+check("restarts-only still skips a live helper", !liveById.p6.outcome, liveById.p6);
+
+// Once the helper is gone, the same half-written log settles as unknown.
+reset();
+const logDeadHelper = writeLog("dead-helper.log", ["helper started for pid 1 on port 18082"]);
+recordEntry({ id: "p7", at: new Date().toISOString(), action: "restart", ok: true, log: logDeadHelper, helperPid: 999999 });
+summary = bootSummary();
+check("a dead helper lets the log settle", summary.lastRestart.outcome === "unknown" && summary.lastRestart.detail === "log-incomplete", summary.lastRestart);
+
 // --- a fired scheduled stop settles as stopped ------------------------------
 reset();
 recordEntry({ id: "p3", at: new Date(Date.now() - 5000).toISOString(), action: "stop", ok: true, mode: "delay", dueAt: new Date().toISOString(), firedAt: new Date().toISOString() });

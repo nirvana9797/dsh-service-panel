@@ -1,6 +1,6 @@
 # dsh-service-panel
 
-给 DeepSeek Harness Web 面板加一个服务控制图标：一键**重启**、**关闭**服务，并**检查 / 安装 harness 更新**。
+给 DeepSeek Harness Web 面板加一个服务控制图标：一键**重启**、**关闭**服务，并**检查 / 安装 harness 更新**。重启时会先打开一个本地进度页，DSH 就绪后自动跳转，不再盯着失效页面。
 设置页顶部带一条 **点个 Star ⭐ · 提 issue ↗** 的外链，右侧是一枚常显当前版本、点一下就检查本插件更新的胶囊。
 设置页还提供**一键复制诊断信息**：把版本、运行状态、资源占用和最近的重启记录整理成一段文本，方便贴到 issue 里。
 需要看原始日志时，设置页能直接**打开日志目录**；面板上的「上次重启」会写明**结果、用时和触发方式**。
@@ -15,7 +15,7 @@
 
 - 鼠标悬停：显示服务状态、端口；有新版本时提示「可更新到 x.y.z」
 - 点击：展开面板，显示状态 / 端口 / PID / 已运行时长 / 内存 / CPU / 版本 / 最新版本 / 上次重启（结果 · 用时 · 触发方式）
-- **重启服务**：退出当前进程，由 detached 助手用完全相同的命令行重新拉起 dsh，等服务起来后自动用新的 token URL 打开浏览器，并**回到你原来那个页面**
+- **重启服务**：退出当前进程，由 detached 助手用完全相同的命令行重新拉起 dsh；助手先打开一个本地「重启进度页」，DSH 打印新 token 后页面自动跳转，并**回到你原来那个页面**
 - **关闭服务**：只退出，不重新拉起。危险操作按钮不铺整块红底，只用主题的错误色做描边与淡色填充
 - **检查更新**：执行 `npm view @deepseek-ai/dsh@latest version`，与当前安装版本比对
 - **更新到 x.y.z**（有更新时出现）：旧进程退出后由助手执行 `npm install -g @deepseek-ai/dsh@x.y.z`，再拉起服务
@@ -61,6 +61,10 @@
 重启时浏览器半会把当前视图（`pathname` + 去掉 token 的 query + hash）随请求上报，宿主写进重启计划，
 助手用**新进程打印的新 token** 拼回同一个视图再打开。token 永远来自新进程，不会沿用旧的。
 
+### 重启进度页
+
+DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户会盯着一个死页面。助手现在先在本机随机端口起一个很小的进度页并立刻用默认浏览器打开：页面显示「关闭旧服务 / 安装更新 / 启动 DSH」阶段和已用时秒数，每 400ms 向助手取一次状态；新进程打印 token 后页面自动跳到同一个视图。进度页只监听 `127.0.0.1`，无外部依赖，重启结束即关闭。
+
 ### 最小权限
 
 插件只操作自己：`process.pid`、`process.execPath`、`process.argv`，以及自己状态目录下的计划和日志。
@@ -69,7 +73,7 @@
 
 ### 设置页
 
-宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.9.0`），点它才去 npm 查；查到有新版就地变成 `v0.9.0 → v0.10.0` 并高亮。往下是四项偏好设置（开机自启动里还可再选启动时是否打开浏览器）、一个日志目录入口和一项诊断工具，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
+宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.10.0`），点它才去 npm 查；查到有新版就地变成 `v0.10.0 → v0.11.0` 并高亮。往下是四项偏好设置（开机自启动里还可再选启动时是否打开浏览器）、一个日志目录入口和一项诊断工具，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
 
 | 设置 | 存在哪 | 说明 |
 | --- | --- | --- |
@@ -116,7 +120,8 @@
 | 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / restart / stop / cancel-stop），用 `ctx.effect` 随插件卸载注销 |
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射 |
-| 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
+| 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；先开本地进度页，等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
+| 重启进度页 | lib/progress-page.mjs | 无外部依赖的单页；助手在 `127.0.0.1` 的随机端口提供，新进程打印 token 后由页面自动跳转 |
 | 浏览器半 | lib/client.js | 注册到 `shell.overlay`（右下角按钮）与 `settings.section`（设置页），同源 POST，靠浏览器 cookie 鉴权，不碰 token |
 | 开机自启动 | lib/autostart.js | 只读写启动文件夹里的一个 `dsh-service-panel.cmd`，内容取自当前进程的真实命令行；启动时是否打开浏览器以 `--no-open` 编码在同一条命令里 |
 
@@ -156,8 +161,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.9.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.9.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.10.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.10.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -165,7 +170,7 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（9 个套件）
+node tests/run-all.mjs                                  # 离线全套（10 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
@@ -176,7 +181,8 @@ node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端�
 | `activity-unit.mjs` | 活跃探测：running agent / running·stopping job 计入，completed 与 idle 不计，服务缺失时不拦 |
 | `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理 |
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
-| `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**）、**计划文件读后即删** |
+| `helper-smoke.mjs` | 重启 helper 四种场景（正常退出、顽固进程、更新失败、**恢复上次视图**）、**重启进度页与就绪跳转**、**计划文件读后即删** |
+| `progress-page-unit.mjs` | 进度页与本地服务：页面 200 / HTML、状态阶段与 readyUrl、日志路径、未知路径 404、关闭后端口释放 |
 | `host-smoke.mjs` | HTTP 门禁：方法、body 上限（413 且不销毁连接）、畸形 JSON、401/403、未知端点、宿主与插件两条更新检查的失败路径、**status 的资源与日志目录字段**、**诊断信息端点** |
 | `settings-unit.mjs` | 启动快捷方式的生成与拒绝、`set-autostart` 端点、设置页六项（四项偏好 + 日志目录 + 诊断复制）的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**启动时是否打开浏览器的子开关（命令里 `--no-open` 的增删）**、**图标只画 glyph、主题插件主色接管**、**Star 外链、版本胶囊常显与点它自检**、**打开日志目录**、**诊断信息复制到剪贴板** |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |

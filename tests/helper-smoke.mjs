@@ -42,6 +42,15 @@ function waitFor(predicate, timeoutMs, intervalMs = 100) {
 	});
 }
 
+function logTime(log, needle) {
+	for (const line of log.split(/\r?\n/)) {
+		if (!line.includes(needle)) continue;
+		const stamped = /^\[([^\]]+)\]/.exec(line);
+		if (stamped !== null && Number.isFinite(Date.parse(stamped[1]))) return Date.parse(stamped[1]);
+	}
+	return null;
+}
+
 async function listening(port) {
 	try {
 		await fetch("http://127.0.0.1:" + port + "/", { signal: AbortSignal.timeout(500) });
@@ -145,6 +154,13 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo }) {
 	check(label + ": helper saw the old process go away", /is gone after|force-stopped/.test(log), log);
 	check(label + ": helper relaunched the command line", log.includes("relaunched pid "), log);
 	check(label + ": helper finished", log.includes("helper finished"), log);
+	check(label + ": a progress page listened", log.includes("progress page listening at http://127.0.0.1:"), log.slice(0, 500));
+	const helperStartedAt = logTime(log, "helper started");
+	const progressListeningAt = logTime(log, "progress page listening");
+	check(label + ": the progress page is up within two seconds", helperStartedAt !== null && progressListeningAt !== null && progressListeningAt - helperStartedAt <= 2000, { helperStartedAt, progressListeningAt });
+	check(label + ": the progress page reached ready", log.includes("progress ready at "), log.slice(-500));
+	const browserTargets = log.split(/\r?\n/).filter((line) => line.includes("browser suppressed by") || line.includes("browser opened at"));
+	check(label + ": exactly one browser target is opened", browserTargets.length === 1, browserTargets);
 	check(label + ": relaunched process ran", marker.includes("relaunched"), marker);
 	check(label + ": the browser was suppressed, not launched", log.includes("browser suppressed") && !log.includes("browser opened at"), log.slice(-400));
 	check(label + ": the plan file is removed once it is read", existsSync(planPath) === false, planPath);
@@ -160,11 +176,11 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo }) {
 		const expected = "http://127.0.0.1:" + port + "/settings?token=test-token&tab=2#top";
 		check(label + ": the recorded view is restored", log.includes(expected), log.slice(-500));
 		check(label + ": the fresh token is kept", log.includes("token=test-token"), log.slice(-500));
-		// A broken restore would open the bare root instead of the recorded view.
-		// Only the browser line counts: the relaunched process echoes its own URL too.
-		const opened = log.split(/\r?\n/).filter((line) => line.includes("browser suppressed by") || line.includes("browser opened at"));
-		check(label + ": exactly one browser target is opened", opened.length === 1, opened);
-		check(label + ": the bare root is not opened", opened.every((line) => !line.includes(":" + port + "/?token=test-token")), opened);
+		// A broken restore would point the page at the bare root instead of the recorded view.
+
+
+		check(label + ": exactly one browser target is opened", browserTargets.length === 1, browserTargets);
+		check(label + ": the bare root is not opened", browserTargets.every((line) => !line.includes(":" + port + "/?token=test-token")), browserTargets);
 	}
 	rmSync(dir, { recursive: true, force: true });
 }
