@@ -202,7 +202,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射；每条记录还带 `fromVersion`，回滚靠它；`queryHistory` 负责分页、按结果 / 动作筛选与统计（「成功」按结算结果算，不按请求是否被接受） |
 | 自检 | lib/self-check.js | 九项只读探测：Node 与 `execPath`、助手文件、状态目录（写探针再删）、宿主日志目录、监听端口、两份 JSON、磁盘余量；每项给 `pass` / `warn` / `fail` 加一个错误码 |
-| 打开目录 | lib/reveal.js | 用系统文件管理器打开文件夹；Windows 上再起一个隐藏的 PowerShell，按 `LocationURL` 找到刚打开的窗口，`AttachThreadInput` 解除前台锁后 `SetForegroundWindow`（失败才退回合成 ALT），最多等 2.5 秒——提到前台失败也绝不影响「已经打开」这个结论 |
+| 打开目录 | lib/reveal.js | 用系统文件管理器打开文件夹；Windows 上由一个隐藏的 PowerShell 一起完成「开窗口 + 提前台」：先记下现有资源管理器窗口，再 `explorer.exe` 打开目标，轮询找**新出现**的那个窗口（标题匹配只作兜底，因为资源管理器有时会把标题写成上级目录），`AttachThreadInput` 解除前台锁后 `SetForegroundWindow`（失败才退回合成 ALT），最多等 6 秒——提到前台失败也绝不影响「已经打开」这个结论 |
 | 日志读取 | lib/logs.js | 列宿主启动日志与重启日志、按 id 读末尾 128 KB；只认自己给的 id，拒绝路径穿越 |
 | 更新偏好 | lib/host-prefs.js | 状态目录 `settings.json` 的通道 / 锁定版本读写：原子写、坏文件回落默认、非法值给明确错误码 |
 | 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；先开本地进度页，等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
@@ -249,8 +249,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.14.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.14.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.14.2`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.14.2 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -285,7 +285,7 @@ Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额�
 | `logs-unit.mjs` | 日志列表与读取：两类来源、按 mtime 倒序、id 解析、路径穿越拒绝、128 KB 截断与半行丢弃、缺失文件错误码 |
 | `prefs-unit.mjs` | `settings.json`：默认值、坏文件回落、通道校验、pin 校验与清除、原子写与并发写、错误码 |
 | `self-check-unit.mjs` | 九项探测逐项：版本过旧 / 无法解析、目录可写（探针清理干净）、日志计数、端口与访问地址、JSON 缺失与损坏、磁盘余量、汇总自洽、不留临时文件 |
-| `reveal-unit.mjs` | 打开目录：三平台命令、Windows 激活脚本（正斜杠比较、单引号双写、`AttachThreadInput` + ALT 兜底、十五次轮询）、先开窗口再提前台、提前台卡住 / 报错都不算失败、打开失败才报错 |
+| `reveal-unit.mjs` | 打开目录：三平台命令、Windows 激活脚本（反斜杠规范化、单引号双写、新窗口识别、标题兜底、`AttachThreadInput` + ALT 兜底、二十次轮询）、**内嵌 C# 真的编译一遍**（`Add-Type` 用的是旧版编译器，内联 `out` 声明会静默失败）、提前台卡住 / 报错 / 拒绝都不算失败、PowerShell 起不来才退回直接打开、打开失败才报错 |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 
