@@ -71,10 +71,13 @@ async function waitForNewLog(known, deadlineMs) {
 function tokenFromLog(path) {
 	if (path === null) return null;
 	const text = readFileSync(path, "utf8");
-	const index = text.lastIndexOf("dsh web:");
-	if (index < 0) return null;
-	const matched = /token=([A-Za-z0-9_-]+)/.exec(text.slice(index));
-	return matched === null ? null : matched[1];
+	// Other "dsh web:" lines (for example the browser-opening notice) may follow
+	// the token line; scan every occurrence and keep the last real token URL.
+	const pattern = /dsh web:\s*https?:\/\/[^\s]*[?&]token=([A-Za-z0-9_-]+)/g;
+	let match;
+	let token = null;
+	while ((match = pattern.exec(text)) !== null) token = match[1];
+	return token;
 }
 
 async function waitForServer(deadlineMs) {

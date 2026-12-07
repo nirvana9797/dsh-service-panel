@@ -77,7 +77,9 @@ process.on("SIGINT", () => {});
 const relaunchSource = `
 const { appendFileSync } = require("node:fs");
 appendFileSync(process.argv[2], "relaunched\\n");
+appendFileSync(process.argv[2], process.argv.includes("--no-open") ? "no-open\\n" : "open\\n");
 console.log("dsh web: http://127.0.0.1:" + process.argv[3] + "/?token=test-token");
+console.log("dsh web: opening the default browser; pass --no-open to disable");
 `;
 
 async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relativeEntry }) {
@@ -162,6 +164,7 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 	const browserTargets = log.split(/\r?\n/).filter((line) => line.includes("browser suppressed by") || line.includes("browser opened at"));
 	check(label + ": exactly one browser target is opened", browserTargets.length === 1, browserTargets);
 	check(label + ": relaunched process ran", marker.includes("relaunched"), marker);
+	check(label + ": the relaunch suppresses the harness browser launch", marker.includes("no-open"), marker);
 	check(label + ": the browser was suppressed, not launched", log.includes("browser suppressed") && !log.includes("browser opened at"), log.slice(-400));
 	check(label + ": the plan file is removed once it is read", existsSync(planPath) === false, planPath);
 	if (mode === "stubborn") {
