@@ -16,7 +16,12 @@ import { EventEmitter } from "node:events";
 
 const mode = process.argv[2];
 const stateRoot = mkdtempSync(join(tmpdir(), "dsc-child-"));
+// One temp root for every platform's state location, so the child never writes
+// into the developer's real profile.
 process.env.LOCALAPPDATA = stateRoot;
+process.env.XDG_STATE_HOME = stateRoot;
+process.env.HOME = stateRoot;
+process.env.USERPROFILE = stateRoot;
 const { apply } = await import("../../lib/index.js");
 
 /** mode -> the single request this child makes. */

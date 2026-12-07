@@ -20,16 +20,26 @@ function check(name, condition, detail) {
 	if (!condition) failures.push(name + (detail === undefined ? "" : " -> " + String(detail)));
 }
 
-// --- the autostart shortcut module ------------------------------------------
-const { buildCommand, readAutostart, writeAutostart, autostartPath } = await import("../lib/autostart.js");
+// --- the autostart module ----------------------------------------------------
+const { buildCommand, readAutostart, writeAutostart, autostartPath, parseAutostart } = await import("../lib/autostart.js");
 
 const root = mkdtempSync(join(tmpdir(), "dsc-settings-"));
-process.env.APPDATA = root;
+// Every location the module resolves is pointed inside the temp root; the real
+// profile is never touched on any platform.
+process.env.APPDATA = join(root, "AppData", "Roaming");
+process.env.HOME = join(root, "home");
+process.env.USERPROFILE = process.env.HOME;
+process.env.XDG_CONFIG_HOME = join(root, "config");
+process.env.XDG_STATE_HOME = join(root, "state");
+process.env.LOCALAPPDATA = join(root, "AppData", "Local");
 const windows = process.platform === "win32";
+const darwin = process.platform === "darwin";
+const linux = process.platform === "linux";
 
 const empty = readAutostart();
-check("a missing shortcut reads as off", empty.enabled === false, JSON.stringify(empty));
-check("autostart support follows the platform", empty.supported === windows, JSON.stringify(empty));
+check("a missing entry reads as off", empty.enabled === false, JSON.stringify(empty));
+check("autostart is wired on the three desktop platforms", empty.supported === true, JSON.stringify(empty));
+check("the reported format matches the platform", empty.format === (windows ? "cmd" : darwin ? "plist" : "desktop"), JSON.stringify(empty));
 
 if (windows) {
 	const path = autostartPath();
@@ -78,15 +88,56 @@ if (windows) {
 	refuse(() => buildCommand({ node: "node", args: ["x"], cwd: 'a"b' }));
 	refuse(() => buildCommand({ node: "node", args: ["x".repeat(5000)], cwd: root }));
 	check("unusable launch commands are refused", refused === 5, refused);
-} else {
-	let threw = false;
-	try {
-		writeAutostart(true, { node: "node", args: ["x"], cwd: root });
-	} catch (error) {
-		threw = true;
-	}
-	check("autostart refuses non-Windows hosts", threw === true, threw);
 }
+
+// macOS and Linux: the same enable / read / disable contract, on this host only.
+if (darwin || linux) {
+	const path = autostartPath();
+	const launch = { node: "/usr/local/bin/node", args: ["/opt/dsh/bin.js", "web"], cwd: "/home/u/work dir" };
+	if (darwin) {
+		check("the agent lives in LaunchAgents", path.endsWith(join("Library", "LaunchAgents", "dev.dsh-service-panel.plist")), path);
+	} else {
+		check("the entry lives in the XDG autostart dir", path.endsWith(join("autostart", "dsh-service-panel.desktop")), path);
+	}
+	const on = writeAutostart(true, launch);
+	check("enabling writes the entry", existsSync(path), path);
+	check("enabling reports the new state", on.enabled === true && on.supported === true, JSON.stringify(on));
+	check("the stored command is readable", typeof on.command === "string" && on.command.includes("bin.js"), on.command);
+	const quiet = writeAutostart(true, { ...launch, openBrowser: false });
+	check("the entry records a closed browser", quiet.openBrowser === false, JSON.stringify(quiet));
+	const loud = writeAutostart(true, { ...launch, openBrowser: true });
+	check("the entry records an open browser", loud.openBrowser === true && loud.command.includes("--no-open") === false, JSON.stringify(loud));
+	const off = writeAutostart(false, launch);
+	check("disabling deletes the entry", existsSync(path) === false, path);
+	check("disabling reports the new state", off.enabled === false, JSON.stringify(off));
+}
+
+// --- every format is buildable and parseable on any host --------------------
+const posixLaunch = { node: "/usr/local/bin/node", args: ["/opt/dsh/bin.js", "web"], cwd: "/home/u/work dir" };
+const plist = buildCommand({ ...posixLaunch, openBrowser: false }, "darwin");
+check("the plist names the node binary", plist.includes("<string>/usr/local/bin/node</string>"), plist);
+check("the plist repeats the arguments", plist.includes("<string>/opt/dsh/bin.js</string>") && plist.includes("<string>web</string>"), plist);
+check("the plist records --no-open", plist.includes("<string>--no-open</string>"), plist);
+check("the plist sets the working directory", plist.includes("<string>/home/u/work dir</string>"), plist);
+check("the plist starts at login and stays down when stopped", plist.includes("<key>RunAtLoad</key>") && plist.includes("<key>KeepAlive</key>"), plist);
+check("the plist parses back", parseAutostart(plist, "plist").openBrowser === false && parseAutostart(plist, "plist").command.includes("bin.js"), JSON.stringify(parseAutostart(plist, "plist")));
+check("XML in arguments is escaped", buildCommand({ node: "/opt/a&b/node", args: ["x<y>"], cwd: "/t" }, "darwin").includes("<string>/opt/a&amp;b/node</string>"), "not escaped");
+
+const desktop = buildCommand(posixLaunch, "linux");
+check("the desktop entry declares itself", desktop.startsWith("[Desktop Entry]"), desktop);
+check("the desktop entry quotes every Exec argument", desktop.includes('Exec="/usr/local/bin/node" "/opt/dsh/bin.js" "web"'), desktop);
+check("the desktop entry sets the path", desktop.includes("Path=/home/u/work dir"), desktop);
+check("the desktop entry parses back", parseAutostart(desktop, "desktop").openBrowser === true && parseAutostart(desktop, "desktop").command.includes("bin.js"), JSON.stringify(parseAutostart(desktop, "desktop")));
+check("the desktop entry records --no-open", parseAutostart(buildCommand({ ...posixLaunch, openBrowser: false }, "linux"), "desktop").openBrowser === false, "no-open lost");
+check("Exec quoting survives reserved characters", buildCommand({ node: "/opt/n", args: ["a b", 'c"d', "e$f"], cwd: "/t" }, "linux").includes('"c\\"d"'), buildCommand({ node: "/opt/n", args: ["a b", 'c"d', "e$f"], cwd: "/t" }, "linux"));
+
+let unsupported = false;
+try {
+	buildCommand(posixLaunch, "freebsd");
+} catch (error) {
+	unsupported = true;
+}
+check("an unsupported platform is refused", unsupported === true, unsupported);
 
 // --- the host endpoint that drives it --------------------------------------
 const { apply } = await import("../lib/index.js");
@@ -151,33 +202,24 @@ check("status always reports autostart", beforeStatus.ok === true && beforeStatu
 check("status autostart starts off", beforeStatus.status.autostart.enabled === false, JSON.stringify(beforeStatus.status.autostart));
 
 const enabled = await call("set-autostart", { enabled: true });
-if (windows) {
-	check("the host turns autostart on", enabled.ok === true && enabled.action === "set-autostart", JSON.stringify(enabled));
-} else {
-	check("a non-Windows host refuses autostart", enabled.ok === false && enabled.error.code === "autostart-failed", JSON.stringify(enabled));
-}
-if (windows) {
-	check("the host writes the shortcut", enabled.ok === true && enabled.autostart.enabled === true, JSON.stringify(enabled));
-	check("the host reports the shortcut path", typeof enabled.autostart.path === "string" && enabled.autostart.path.includes("dsh-service-panel.cmd"), JSON.stringify(enabled.autostart));
-	check("the host repeats its own command line", typeof enabled.autostart.command === "string" && enabled.autostart.command.includes(process.argv[1] || "node"), enabled.autostart.command);
-	check("autostart defaults to opening the browser", enabled.autostart.openBrowser === true, JSON.stringify(enabled.autostart));
-	const quiet = await call("set-autostart", { enabled: true, openBrowser: false });
-	check("the host stores a closed browser", quiet.ok === true && quiet.autostart.openBrowser === false, JSON.stringify(quiet));
-	check("the closed choice is written as --no-open", typeof quiet.autostart.command === "string" && quiet.autostart.command.includes('"--no-open"'), quiet.autostart.command);
-	const loud = await call("set-autostart", { enabled: true, openBrowser: true });
-	check("the host can reopen the browser", loud.ok === true && loud.autostart.openBrowser === true && loud.autostart.command.includes("--no-open") === false, JSON.stringify(loud));
-	const afterStatus = await call("status");
-	check("status sees the new state", afterStatus.status.autostart.enabled === true, JSON.stringify(afterStatus.status.autostart));
-	check("autostart is logged", logs.some((line) => line.includes("autostart") && line.includes("enabled")), logs.join(" | "));
-}
+check("the host turns autostart on", enabled.ok === true && enabled.action === "set-autostart", JSON.stringify(enabled));
+check("the host reports the platform's file format", enabled.ok === true && ["cmd", "plist", "desktop"].includes(enabled.autostart.format), JSON.stringify(enabled.autostart));
+check("the host writes the startup entry", enabled.ok === true && enabled.autostart.enabled === true, JSON.stringify(enabled));
+check("the host reports the entry path", enabled.ok === true && typeof enabled.autostart.path === "string" && enabled.autostart.path.length > 0, JSON.stringify(enabled.autostart));
+check("the host repeats its own command line", enabled.ok === true && typeof enabled.autostart.command === "string" && enabled.autostart.command.includes(process.argv[1] || "node"), enabled.autostart.command);
+check("autostart defaults to opening the browser", enabled.autostart.openBrowser === true, JSON.stringify(enabled.autostart));
+const quiet = await call("set-autostart", { enabled: true, openBrowser: false });
+check("the host stores a closed browser", quiet.ok === true && quiet.autostart.openBrowser === false, JSON.stringify(quiet));
+check("the closed choice is written as --no-open", typeof quiet.autostart.command === "string" && quiet.autostart.command.includes("--no-open"), quiet.autostart.command);
+const loud = await call("set-autostart", { enabled: true, openBrowser: true });
+check("the host can reopen the browser", loud.ok === true && loud.autostart.openBrowser === true && loud.autostart.command.includes("--no-open") === false, JSON.stringify(loud));
+const afterStatus = await call("status");
+check("status sees the new state", afterStatus.status.autostart.enabled === true, JSON.stringify(afterStatus.status.autostart));
+check("autostart is logged", logs.some((line) => line.includes("autostart") && line.includes("enabled")), logs.join(" | "));
 
 const disabled = await call("set-autostart", { enabled: false });
-if (windows) {
-	check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
-} else {
-	check("a non-Windows host refuses disabling autostart", disabled.ok === false && disabled.error.code === "autostart-failed", JSON.stringify(disabled));
-}
-if (windows) check("the host deletes the shortcut", existsSync(autostartPath()) === false, autostartPath());
+check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
+check("the host deletes the entry", existsSync(autostartPath()) === false, autostartPath());
 
 // --- the settings page ------------------------------------------------------
 const code = readFileSync(join(here, "..", "lib", "client.js"), "utf8");
@@ -281,7 +323,7 @@ const fetchStub = async function (url, init) {
 		result = {
 			ok: true,
 			action: "set-autostart",
-			autostart: { supported: true, enabled: body.payload.enabled === true, openBrowser: openBrowser, path: "C:/Startup/dsh-service-panel.cmd", command: openBrowser ? '"node" "dsh" "web"' : '"node" "dsh" "web" "--no-open"' }
+			autostart: { supported: true, format: "cmd", enabled: body.payload.enabled === true, openBrowser: openBrowser, path: "C:/Startup/dsh-service-panel.cmd", command: openBrowser ? '"node" "dsh" "web"' : '"node" "dsh" "web" "--no-open"' }
 		};
 	} else if (body.method === "check-plugin-update") {
 		result = {
@@ -328,7 +370,7 @@ const fetchStub = async function (url, init) {
 				profile: "web",
 				argv: [],
 				pending: null,
-				autostart: { supported: true, enabled: false, openBrowser: true, path: "C:/Startup/dsh-service-panel.cmd", command: null }
+				autostart: { supported: true, format: "cmd", enabled: false, openBrowser: true, path: "C:/Startup/dsh-service-panel.cmd", command: null }
 			}
 		};
 	}
@@ -400,7 +442,8 @@ check("the settings page renders its title", textOf(settings).includes("服务�
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
 check("the settings page has six rows", byClass(settings, "dsc-set-row").length === 6, byClass(settings, "dsc-set-row").length);
 check("the browser choice is hidden while autostart is off", byClass(settings, "dsc-set-subrow").length === 0, byClass(settings, "dsc-set-subrow").length);
-check("autostart is named", textOf(settings).includes("开机自启动"), textOf(settings));
+check("autostart is named", textOf(settings).includes("登录时自动启动"), textOf(settings));
+check("the autostart description names the platform's file", textOf(settings).includes("dsh-service-panel.cmd"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
 check("the icon choice is named", textOf(settings).includes("图标样式"), textOf(settings));
 check("diagnostics is named", textOf(settings).includes("诊断信息"), textOf(settings));

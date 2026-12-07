@@ -22,7 +22,13 @@ function arg(name, fallback) {
 const port = Number(arg("port", "18099"));
 const token = arg("token", "");
 const origin = "http://127.0.0.1:" + port;
-const stateDir = join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "dsh-service-panel");
+// Resolve the same state directory the host uses on this platform.
+const stateRoot = process.platform === "win32"
+	? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local")
+	: process.platform === "darwin"
+		? join(homedir(), "Library", "Application Support")
+		: process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+const stateDir = join(stateRoot, "dsh-service-panel");
 
 const failures = [];
 function check(label, condition, detail) {

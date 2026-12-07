@@ -10,10 +10,14 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// history.js resolves its state directory from LOCALAPPDATA on every call, so
-// pointing it at a temp dir keeps the developer's real history untouched.
+// paths.js resolves the state directory from the profile on every call, so
+// pointing every platform's variable at a temp dir keeps the developer's real
+// history untouched.
 const root = mkdtempSync(join(tmpdir(), "dsc-history-"));
 process.env.LOCALAPPDATA = root;
+process.env.XDG_STATE_HOME = root;
+process.env.HOME = root;
+process.env.USERPROFILE = root;
 
 const { diagnose, patchEntry, pruneRestartFiles, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
 	await import("../lib/history.js");
@@ -23,7 +27,10 @@ function check(label, condition, detail) {
 	if (!condition) failures.push(label + (detail === undefined ? "" : " -> " + JSON.stringify(detail)));
 }
 
-check("state dir follows LOCALAPPDATA", stateDir() === join(root, "dsh-service-panel"), stateDir());
+const expectedStateDir = process.platform === "darwin"
+	? join(root, "Library", "Application Support", "dsh-service-panel")
+	: join(root, "dsh-service-panel");
+check("state dir follows the user profile", stateDir() === expectedStateDir, stateDir());
 
 function reset() {
 	rmSync(join(root, "dsh-service-panel"), { recursive: true, force: true });
