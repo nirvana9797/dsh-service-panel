@@ -225,6 +225,28 @@ check("a compatible target reports no plugins", compatClean.ok === true && compa
 const compatInvalid = JSON.parse((await call("POST", "check-plugin-compat", {})).body).result;
 check("a missing target version is rejected", compatInvalid.ok === false && compatInvalid.error.code === "invalid-version", compatInvalid);
 
+// --- log listing and the preference store ------------------------------------
+// These endpoints are read-only or refuse before touching the disk, so the
+// smoke test exercises the dispatch without scheduling a real restart.
+const list = JSON.parse((await call("POST", "list-logs")).body).result;
+check("list-logs answers ok", list.ok === true && Array.isArray(list.logs), list);
+const missingLog = JSON.parse((await call("POST", "read-log", { id: "harness:nope.log" })).body).result;
+check("a missing log is reported", missingLog.ok === false && missingLog.error.code === "log-missing", missingLog);
+const badLog = JSON.parse((await call("POST", "read-log", { id: "../secret" })).body).result;
+check("a log id cannot escape the log folder", badLog.ok === false && badLog.error.code === "invalid-log-id", badLog);
+const unknownLog = JSON.parse((await call("POST", "read-log", {})).body).result;
+check("a log read without an id is refused", unknownLog.ok === false && unknownLog.error.code === "invalid-log-id", unknownLog);
+
+const prefs = JSON.parse((await call("POST", "get-prefs")).body).result;
+check("get-prefs answers ok", prefs.ok === true && prefs.prefs && typeof prefs.prefs.channel === "string", prefs);
+check("get-prefs offers the channels", Array.isArray(prefs.channels) && prefs.channels.includes("latest") && prefs.channels.includes("rc"), prefs.channels);
+const badChannel = JSON.parse((await call("POST", "set-prefs", { channel: "nightly" })).body).result;
+check("an unknown channel is refused", badChannel.ok === false && badChannel.error.code === "invalid-channel", badChannel);
+const badPin = JSON.parse((await call("POST", "set-prefs", { pin: "latest" })).body).result;
+check("a non-version pin is refused", badPin.ok === false && badPin.error.code === "invalid-version", badPin);
+const nothingScheduled = JSON.parse((await call("POST", "cancel-schedule")).body).result;
+check("cancelling nothing is refused", nothingScheduled.ok === false && nothingScheduled.error.code === "nothing-scheduled", nothingScheduled);
+
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);

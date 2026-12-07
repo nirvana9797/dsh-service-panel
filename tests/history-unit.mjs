@@ -165,7 +165,7 @@ check("a streak still shows the diagnosis", summary.diagnosis !== null && summar
 
 // --- the public projection never leaks internal fields ----------------------
 const entryKeys = Object.keys(summary.entries[0]).sort();
-const allowed = ["id", "at", "action", "trigger", "ok", "errorCode", "outcome", "detail", "settledAt", "durationMs", "port", "version", "update", "returnTo", "dueAt", "log", "updateFailed"].sort();
+const allowed = ["id", "at", "action", "trigger", "ok", "errorCode", "outcome", "detail", "settledAt", "durationMs", "port", "version", "update", "fromVersion", "returnTo", "dueAt", "log", "updateFailed"].sort();
 check("the projection is a whitelist", entryKeys.join(",") === allowed.join(","), entryKeys);
 
 // --- newest first, capped ----------------------------------------------------

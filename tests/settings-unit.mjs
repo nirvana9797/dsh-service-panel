@@ -407,6 +407,19 @@ function render(component) {
 	hookIndex = 0;
 	return component();
 }
+/**
+ * Render one component out of a tree: the settings page mounts the log viewer
+ * as a child element, and the walker never invokes child components, so the
+ * viewer is driven the way the renderer would drive it, with its own slots.
+ */
+function renderComponent(component, props) {
+	for (const cleanup of effectCleanups) cleanup();
+	effectCleanups = [];
+	if (!hookStores.has(component)) hookStores.set(component, []);
+	hooks = hookStores.get(component);
+	hookIndex = 0;
+	return component(props);
+}
 function walk(node, visit) {
 	if (node === null || node === undefined) return;
 	if (typeof node !== "object") {
@@ -440,7 +453,7 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has six rows", byClass(settings, "dsc-set-row").length === 6, byClass(settings, "dsc-set-row").length);
+check("the settings page has seven rows", byClass(settings, "dsc-set-row").length === 7, byClass(settings, "dsc-set-row").length);
 check("the browser choice is hidden while autostart is off", byClass(settings, "dsc-set-subrow").length === 0, byClass(settings, "dsc-set-subrow").length);
 check("autostart is named", textOf(settings).includes("登录时自动启动"), textOf(settings));
 check("the autostart description names the platform's file", textOf(settings).includes("dsh-service-panel.cmd"), textOf(settings));
@@ -758,6 +771,158 @@ await settle();
 const openedSettings = render(Settings);
 check("opening the log folder asks the host", rpcCalls.some((item) => item.method === "open-logs"), JSON.stringify(rpcCalls.map((item) => item.method)));
 check("a successful open is confirmed", textOf(openedSettings).includes("已打开日志目录"), textOf(openedSettings));
+
+// --- host-owned preferences, rollback and the log viewer --------------------
+// The rows above come from a status without prefs or rollback, which is what an
+// older host reports; the page must still be usable there. This block uses a
+// host that answers the newer endpoints and drives each control end to end.
+const reply = (body, result) => ({ ok: true, json: async () => ({ type: "server-response", rpcId: body.rpcId, result }) });
+const hostState = {
+	prefs: { channel: "latest", pin: null },
+	rollback: { available: true, version: "0.4.4", at: "2026-12-01T10:00:00.000Z", replaced: true },
+	logs: [
+		{ id: "harness:startup-1.log", source: "harness", name: "startup-1.log", kind: "startup", bytes: 2048, modifiedAt: "2026-12-07T09:00:00.000Z" },
+		{ id: "restart:restart-2.log", source: "restart", name: "restart-2.log", kind: "restart", bytes: 300, modifiedAt: "2026-12-07T08:00:00.000Z" }
+	]
+};
+// The base stub records into rpcCalls; the calls answered here are recorded
+// separately so the delegated status polls do not drown them out.
+const hostCalls = [];
+const hostFetch = async function (url, init) {
+	const body = JSON.parse(init.body);
+	hostCalls.push({ method: body.method, payload: body.payload });
+	if (body.method === "set-prefs") {
+		const patch = body.payload || {};
+		if (patch.channel !== undefined) hostState.prefs.channel = patch.channel;
+		if (patch.pin !== undefined) hostState.prefs.pin = patch.pin;
+		return reply(body, { ok: true, action: "set-prefs", prefs: { channel: hostState.prefs.channel, pin: hostState.prefs.pin } });
+	}
+	if (body.method === "rollback") {
+		return reply(body, { ok: true, action: "rollback", restart: { dueAt: "2026-12-07T09:00:05.000Z" } });
+	}
+	if (body.method === "list-logs") return reply(body, { ok: true, logs: hostState.logs });
+	if (body.method === "read-log") {
+		const wanted = body.payload && body.payload.id ? body.payload.id : "restart:restart-2.log";
+		const meta = hostState.logs.filter((item) => item.id === wanted)[0] || hostState.logs[1];
+		return reply(body, { ok: true, log: { id: meta.id, source: meta.source, name: meta.name, kind: meta.kind, bytes: meta.bytes, shownBytes: meta.bytes, modifiedAt: meta.modifiedAt, truncated: false, text: "restarting harness\nspawned pid 4242" } });
+	}
+	const response = await fetchStub(url, init);
+	if (body.method !== "status") return response;
+	const json = await response.json();
+	json.result.status.prefs = { channel: hostState.prefs.channel, pin: hostState.prefs.pin };
+	json.result.status.rollback = hostState.rollback;
+	return { ok: true, json: async () => json };
+};
+
+store.clear();
+let hostSettings = null;
+new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid-4" }, hostFetch);
+const apiHost = entry.factory((name) => {
+	if (name === "react") return react;
+	throw new Error("unexpected require: " + name);
+});
+apiHost.apply({
+	slots: {
+		inject(name, factory) {
+			factory();
+		},
+		register(options, component) {
+			if (options.name === "settings.section") hostSettings = component;
+			return () => {};
+		}
+	}
+});
+render(hostSettings);
+await settle();
+let hostPage = render(hostSettings);
+
+check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 10, byClass(hostPage, "dsc-set-row").length);
+check("the update channel is named", textOf(hostPage).includes("更新通道"), textOf(hostPage));
+check("the pin row is named", textOf(hostPage).includes("锁定版本"), textOf(hostPage));
+
+const channelNames = ["latest", "next", "rc"];
+const channelChips = byClass(hostPage, "dsc-chip").filter((chip) => channelNames.includes(textOf(chip)));
+check("every channel is offered", channelChips.length === 3, channelChips.map(textOf).join(","));
+check("the stored channel is marked", channelChips[0].props["data-active"] === "true", channelChips.map((chip) => chip.props["data-active"]).join(","));
+check("only one channel is marked", channelChips.filter((chip) => chip.props["data-active"] === "true").length === 1, "marks");
+
+channelChips[1].props.onClick();
+await settle();
+hostPage = render(hostSettings);
+check("picking a channel asks the host", hostCalls.some((item) => item.method === "set-prefs" && item.payload.channel === "next"), JSON.stringify(hostCalls.filter((call) => call.method === "set-prefs")));
+const pickedChips = byClass(hostPage, "dsc-chip").filter((chip) => channelNames.includes(textOf(chip)));
+check("the picked channel is marked", pickedChips[1].props["data-active"] === "true", pickedChips.map((chip) => chip.props["data-active"]).join(","));
+check("a saved preference is confirmed", textOf(hostPage).includes("已保存"), textOf(hostPage));
+
+const pinInput = byClass(hostPage, "dsc-pin-input")[0];
+check("the pin is a text input", pinInput !== undefined && pinInput.type === "input", pinInput && pinInput.type);
+pinInput.props.onChange({ target: { value: "not-a-version" } });
+hostPage = render(hostSettings);
+const pinBox = byClass(hostPage, "dsc-pin")[0];
+check("the pin offers an apply button", pinBox !== undefined && buttonWithText(pinBox, "应用") !== null, pinBox && textOf(pinBox));
+buttonWithText(pinBox, "应用").props.onClick();
+await settle();
+hostPage = render(hostSettings);
+check("a malformed pin is refused", textOf(hostPage).includes("版本号格式不对"), textOf(hostPage));
+check("a malformed pin is never sent", hostCalls.filter((item) => item.method === "set-prefs" && item.payload.pin !== undefined).length === 0, JSON.stringify(hostCalls.filter((call) => call.method === "set-prefs")));
+
+byClass(hostPage, "dsc-pin-input")[0].props.onChange({ target: { value: "0.4.4" } });
+hostPage = render(hostSettings);
+buttonWithText(byClass(hostPage, "dsc-pin")[0], "应用").props.onClick();
+await settle();
+hostPage = render(hostSettings);
+check("applying a pin asks the host", hostCalls.some((item) => item.method === "set-prefs" && item.payload.pin === "0.4.4"), JSON.stringify(hostCalls.filter((call) => call.method === "set-prefs")));
+check("the pinned version is shown", textOf(hostPage).includes("已锁定 0.4.4"), textOf(hostPage));
+
+buttonWithText(byClass(hostPage, "dsc-pin")[0], "清除").props.onClick();
+await settle();
+hostPage = render(hostSettings);
+check("clearing a pin asks the host", hostCalls.some((item) => item.method === "set-prefs" && item.payload.pin === null), JSON.stringify(hostCalls.filter((call) => call.method === "set-prefs")));
+check("a cleared pin is no longer shown", textOf(hostPage).includes("已锁定") === false, textOf(hostPage));
+
+const rollbackButton = buttonWithText(hostPage, "回滚到 0.4.4");
+check("a rollback is offered when the host reports one", rollbackButton !== null, textOf(hostPage));
+rollbackButton.props.onClick();
+hostPage = render(hostSettings);
+const confirmRollback = buttonWithText(hostPage, "确认回滚到 0.4.4");
+check("a rollback asks for a second click", confirmRollback !== null, textOf(hostPage));
+check("the first click sends nothing", hostCalls.some((item) => item.method === "rollback") === false, JSON.stringify(hostCalls.map((call) => call.method)));
+confirmRollback.props.onClick();
+await settle();
+hostPage = render(hostSettings);
+const rollbackCall = hostCalls.filter((item) => item.method === "rollback").pop();
+check("the confirmed rollback names the version", rollbackCall !== undefined && rollbackCall.payload.version === "0.4.4", rollbackCall && rollbackCall.payload);
+check("a started rollback is reported", textOf(hostPage).includes("正在回滚到 0.4.4"), textOf(hostPage));
+
+// The viewer is a child component; the walker does not invoke it, so it is
+// rendered on its own once the row has mounted it.
+const viewerRow = byClass(hostPage, "dsc-btn-inline").filter((item) => textOf(item) === "查看日志")[0];
+check("the log row offers the viewer", viewerRow !== undefined, textOf(hostPage));
+viewerRow.props.onClick();
+hostPage = render(hostSettings);
+const viewerElement = findAll(hostPage, (item) => typeof item.type === "function" && item.type.name === "LogViewer")[0];
+check("the viewer is mounted by the row", viewerElement !== undefined, "LogViewer");
+let viewer = renderComponent(viewerElement.type, viewerElement.props);
+await settle();
+viewer = renderComponent(viewerElement.type, viewerElement.props);
+check("the viewer lists the log files", textOf(viewer).includes("startup-1.log") && textOf(viewer).includes("restart-2.log"), textOf(viewer));
+check("the viewer asks the host for the list", hostCalls.some((item) => item.method === "list-logs"), JSON.stringify(hostCalls.map((call) => call.method)));
+
+const logItem = byClass(viewer, "dsc-log-item").filter((item) => textOf(item).includes("restart-2.log"))[0];
+check("each log is a button", logItem !== undefined && logItem.type === "button", logItem && logItem.type);
+logItem.props.onClick();
+await settle();
+viewer = renderComponent(viewerElement.type, viewerElement.props);
+check("opening a log asks the host", hostCalls.some((item) => item.method === "read-log" && item.payload.id === "restart:restart-2.log"), JSON.stringify(hostCalls.filter((call) => call.method === "read-log")));
+check("the viewer shows the log text", textOf(viewer).includes("spawned pid 4242"), textOf(viewer));
+check("the log text keeps its lines", byClass(viewer, "dsc-log-body")[0] !== undefined && byClass(viewer, "dsc-log-body")[0].type === "pre", "pre");
+
+const backButton = buttonWithText(viewer, "返回列表");
+check("the viewer can go back to the list", backButton !== null, textOf(viewer));
+backButton.props.onClick();
+await settle();
+viewer = renderComponent(viewerElement.type, viewerElement.props);
+check("going back shows the list again", byClass(viewer, "dsc-log-item").length === 2, byClass(viewer, "dsc-log-item").length);
 
 rmSync(root, { recursive: true, force: true });
 

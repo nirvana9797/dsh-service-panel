@@ -131,6 +131,8 @@ const server = {
 	active: [],
 	history: null,
 	scheduledStop: null,
+	scheduledRestart: null,
+	lastScheduledRestart: null,
 	safety: { enabled: true }
 };
 
@@ -191,6 +193,17 @@ const fetchStub = async function (url, init) {
 			mode: body.payload.waitForIdle ? "idle" : "delay",
 			message: "scheduled"
 		};
+	} else if (body.method === "schedule-restart") {
+		result = {
+			ok: true,
+			action: "schedule-restart",
+			scheduled: true,
+			dueAt: "2026-12-03T11:30:00.000Z",
+			pid: 4242,
+			message: "scheduled"
+		};
+	} else if (body.method === "cancel-schedule") {
+		result = { ok: true, action: "cancel-schedule", cancelled: true, message: "cancelled" };
 	} else if (body.method === "restart") {
 		result = {
 			ok: true,
@@ -232,6 +245,8 @@ const fetchStub = async function (url, init) {
 				},
 				history: server.history,
 				scheduledStop: server.scheduledStop,
+				scheduledRestart: server.scheduledRestart,
+				lastScheduledRestart: server.lastScheduledRestart,
 				lastStop: null,
 				safety: server.safety
 			}
@@ -302,6 +317,15 @@ function findAllByClass(node, className) {
 	walk(node, (item) => {
 		if (item && item.props && typeof item.props.className === "string"
 			&& item.props.className.split(/\s+/).includes(className)) found.push(item);
+	});
+	return found;
+}
+
+/** Find a child component element by its function name (the walker never invokes it). */
+function findComponent(node, name) {
+	let found = null;
+	walk(node, (item) => {
+		if (found === null && item && typeof item.type === "function" && item.type.name === name) found = item;
 	});
 	return found;
 }
@@ -480,6 +504,63 @@ const idleStopText = textOf(card);
 check("an idle-pending stop says it waits for the work to finish", idleStopText.includes("任务全部结束后会自动关闭服务"), idleStopText);
 check("an idle-pending stop does not claim zero tasks", idleStopText.includes("0 个任务") === false, idleStopText);
 server.scheduledStop = null;
+await refresh();
+
+// --- a restart can be scheduled --------------------------------------------
+server.scheduledRestart = null;
+await refresh();
+card = render();
+const laterButton = findByText(card, "定时重启");
+check("idle state offers a scheduled restart", laterButton !== null, textOf(card));
+laterButton.props.onClick();
+card = render();
+check("scheduling offers four delays", findAllByClass(card, "dsc-chip").length === 4, findAllByClass(card, "dsc-chip").length);
+check("the delays are labelled", textOf(card).includes("30 分钟后") && textOf(card).includes("1 小时后"), textOf(card));
+findByText(card, "30 分钟后").props.onClick();
+await settle();
+const scheduleCall = rpcCalls.filter((call) => call.method === "schedule-restart").pop();
+check("the delay is sent in milliseconds", scheduleCall !== undefined && scheduleCall.payload.delayMs === 1800000, scheduleCall && scheduleCall.payload);
+check("the schedule is confirmed with its time", textOf(render()).includes("已安排"), textOf(render()));
+
+server.scheduledRestart = { dueAt: "2026-12-03T11:30:00.000Z", force: false, trigger: "manual" };
+await refresh();
+card = render();
+check("a scheduled restart is shown as a row", textOf(card).includes("定时重启"), textOf(card));
+check("a scheduled restart hides the restart buttons", findByText(card, "重启服务") === null, textOf(card));
+const cancelLater = findByText(card, "取消定时重启");
+check("a scheduled restart can be cancelled", cancelLater !== null, textOf(card));
+cancelLater.props.onClick();
+await settle();
+check("cancelling a schedule asks the host", rpcCalls.some((call) => call.method === "cancel-schedule"), JSON.stringify(rpcCalls.map((c) => c.method)));
+
+server.scheduledRestart = null;
+server.lastScheduledRestart = { outcome: "cancelled", dueAt: "2026-12-03T11:30:00.000Z", at: new Date().toISOString() };
+await refresh();
+card = render();
+check("a cancelled schedule explains itself", textOf(card).includes("定时重启已取消"), textOf(card));
+server.lastScheduledRestart = null;
+await refresh();
+
+// --- the panel opens the log viewer ----------------------------------------
+server.history = {
+	entries: [],
+	lastRestart: { id: "h2", action: "restart", outcome: "ok", detail: null, updateFailed: false, durationMs: 4000, trigger: "manual", log: "C:/logs/restart-1.log" }
+};
+await refresh();
+card = render();
+const logButton = findByText(card, "查看日志");
+check("the panel offers the log viewer", logButton !== null, textOf(card));
+logButton.props.onClick();
+card = render();
+const viewer = findComponent(card, "LogViewer");
+check("the viewer mounts on demand", viewer !== null, "LogViewer");
+check("the viewer opens on the restart log", viewer !== null && viewer.props.focus === "C:/logs/restart-1.log", viewer && viewer.props.focus);
+const wideCard = findAllByClass(card, "dsc-card")[0];
+check("the log viewer widens the card", wideCard !== undefined && wideCard.props["data-wide"] === "true", wideCard && wideCard.props["data-wide"]);
+viewer.props.onClose();
+card = render();
+check("closing the viewer restores the narrow card", findAllByClass(card, "dsc-card")[0].props["data-wide"] === "false", findAllByClass(card, "dsc-card")[0].props["data-wide"]);
+server.history = null;
 await refresh();
 
 // --- the diagnosis banner names the cause ----------------------------------
