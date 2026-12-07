@@ -158,7 +158,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 | **重启页面倒计时** | 浏览器 | 重启成功后本页保留的秒数（1–30，默认 5），到点卡片转为「服务已重启」 |
 | **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一，只画图标、不带文字 |
 | **图标颜色** | 浏览器 | 「跟随主题」用 harness 的强调色；「跟随插件」借用主题插件的主色（已适配 Claude Style 与壁纸引擎），选它时行尾会显示**实际取到的色值**，取不到就写「未检测到」 |
-| **日志目录** | 宿主 | 显示宿主写日志的目录（`DSH_HOME` 下的 `logs`，默认 `~/.dsh/logs`），一键用系统文件管理器打开；路径由宿主返回，不由浏览器拼接 |
+| **日志目录** | 宿主 | 显示宿主写日志的目录（`DSH_HOME` 下的 `logs`，默认 `~/.dsh/logs`），一键用系统文件管理器打开；路径由宿主返回，不由浏览器拼接。Windows 上后台进程打开的窗口默认会躲在浏览器后面，所以宿主会再把那个窗口**提到前台**（见下面的「打开目录」一行） |
 | **复制诊断信息 / 运行自检** | 浏览器 | 前者把版本、运行状态、资源占用、定时重启、回滚与偏好整理成一段文本复制到剪贴板，并附一组**可执行建议**（读哪份日志 / 打开日志目录 / 回滚 / 清除锁定）；**不含启动命令行与环境变量**，方便直接贴进 issue。后者在同一行右侧打开自检报告 |
 | **本插件版本 / 更新** | npm | 不在下面的行里，而是顶部横栏右侧那枚胶囊：常显当前版本，点击执行 `npm view dsh-service-panel@latest version`，只比对本插件自己的包；有新版变成 `x → y` 并提示装完重启一次 |
 | **日志文件** | 宿主 | 打开日志查看器：宿主启动日志与最近的重启日志，正文只读末尾 128 KB；列表由宿主给 id，浏览器传不了路径 |
@@ -202,6 +202,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射；每条记录还带 `fromVersion`，回滚靠它；`queryHistory` 负责分页、按结果 / 动作筛选与统计（「成功」按结算结果算，不按请求是否被接受） |
 | 自检 | lib/self-check.js | 九项只读探测：Node 与 `execPath`、助手文件、状态目录（写探针再删）、宿主日志目录、监听端口、两份 JSON、磁盘余量；每项给 `pass` / `warn` / `fail` 加一个错误码 |
+| 打开目录 | lib/reveal.js | 用系统文件管理器打开文件夹；Windows 上再起一个隐藏的 PowerShell，按 `LocationURL` 找到刚打开的窗口，`AttachThreadInput` 解除前台锁后 `SetForegroundWindow`（失败才退回合成 ALT），最多等 2.5 秒——提到前台失败也绝不影响「已经打开」这个结论 |
 | 日志读取 | lib/logs.js | 列宿主启动日志与重启日志、按 id 读末尾 128 KB；只认自己给的 id，拒绝路径穿越 |
 | 更新偏好 | lib/host-prefs.js | 状态目录 `settings.json` 的通道 / 锁定版本读写：原子写、坏文件回落默认、非法值给明确错误码 |
 | 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；先开本地进度页，等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
@@ -257,15 +258,15 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（16 个套件）
+node tests/run-all.mjs                                  # 离线全套（17 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
 没有 Mac 也能验证 macOS 分支：`darwin-autostart.mjs` 用 `platform="darwin"` 跑真实的
 `~/Library/LaunchAgents` 写 / 读 / 删流程（把 `HOME` / `USERPROFILE` 指向临时目录），
 Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额外调用
-`plutil -lint` 校验 launchd 将读取的 plist。Linux 与 Windows 上全套 16/16 通过；
-`helper-smoke` / `progress-page-unit` 需要允许回环监听的环境，受限沙箱里这两个会失败，其余 14 个仍可跑。
+`plutil -lint` 校验 launchd 将读取的 plist。Linux 与 Windows 上全套 17/17 通过；
+`helper-smoke` / `progress-page-unit` 需要允许回环监听的环境，受限沙箱里这两个会失败，其余 15 个仍可跑。
 
 | 套件 | 覆盖 |
 | --- | --- |
@@ -284,6 +285,7 @@ Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额�
 | `logs-unit.mjs` | 日志列表与读取：两类来源、按 mtime 倒序、id 解析、路径穿越拒绝、128 KB 截断与半行丢弃、缺失文件错误码 |
 | `prefs-unit.mjs` | `settings.json`：默认值、坏文件回落、通道校验、pin 校验与清除、原子写与并发写、错误码 |
 | `self-check-unit.mjs` | 九项探测逐项：版本过旧 / 无法解析、目录可写（探针清理干净）、日志计数、端口与访问地址、JSON 缺失与损坏、磁盘余量、汇总自洽、不留临时文件 |
+| `reveal-unit.mjs` | 打开目录：三平台命令、Windows 激活脚本（正斜杠比较、单引号双写、`AttachThreadInput` + ALT 兜底、十五次轮询）、先开窗口再提前台、提前台卡住 / 报错都不算失败、打开失败才报错 |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 
