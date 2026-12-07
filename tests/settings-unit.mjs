@@ -780,6 +780,8 @@ const reply = (body, result) => ({ ok: true, json: async () => ({ type: "server-
 const hostState = {
 	prefs: { channel: "latest", pin: null },
 	rollback: { available: true, version: "0.4.4", at: "2026-12-01T10:00:00.000Z", replaced: true },
+	recurring: { schedule: null, nextAt: null, description: null, armed: false },
+	failBundle: null,
 	logs: [
 		{ id: "harness:startup-1.log", source: "harness", name: "startup-1.log", kind: "startup", bytes: 2048, modifiedAt: "2026-12-07T09:00:00.000Z" },
 		{ id: "restart:restart-2.log", source: "restart", name: "restart-2.log", kind: "restart", bytes: 300, modifiedAt: "2026-12-07T08:00:00.000Z" }
@@ -850,6 +852,49 @@ const hostFetch = async function (url, init) {
 			entries
 		});
 	}
+	if (body.method === "get-schedule") {
+		return reply(body, {
+			ok: true,
+			action: "get-schedule",
+			schedule: hostState.recurring.schedule,
+			nextAt: hostState.recurring.nextAt,
+			description: hostState.recurring.description,
+			armed: hostState.recurring.armed
+		});
+	}
+	if (body.method === "set-schedule") {
+		const wanted = body.payload ? body.payload.schedule : null;
+		if (wanted === null || wanted === undefined) {
+			hostState.recurring = { schedule: null, nextAt: null, description: null, armed: false };
+			return reply(body, { ok: true, action: "set-schedule", schedule: null, nextAt: null, description: null, armed: false, message: "the recurring restart was cleared" });
+		}
+		const at = String(wanted.at === undefined ? "" : wanted.at);
+		if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(at) || (wanted.mode !== "daily" && wanted.mode !== "weekly")) {
+			return reply(body, { ok: false, error: { code: "invalid-schedule", message: "the schedule needs mode daily or weekly and a 24-hour HH:MM time" } });
+		}
+		const padded = at.length === 4 ? "0" + at : at;
+		const day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][wanted.weekday];
+		const description = wanted.mode === "weekly" ? "every " + day + " at " + padded : "every day at " + padded;
+		hostState.recurring = {
+			schedule: { mode: wanted.mode, at: padded, weekday: wanted.mode === "weekly" ? wanted.weekday : null },
+			nextAt: "2026-12-08T03:30:00.000Z",
+			description: description,
+			armed: true
+		};
+		return reply(body, { ok: true, action: "set-schedule", schedule: hostState.recurring.schedule, nextAt: hostState.recurring.nextAt, description: description, armed: true, message: "the harness will restart " + description });
+	}
+	if (body.method === "export-bundle") {
+		if (hostState.failBundle !== null) return reply(body, { ok: false, error: { code: "bundle-failed", message: hostState.failBundle } });
+		return reply(body, {
+			ok: true,
+			action: "export-bundle",
+			path: "C:/Users/test/.dsh/state/bundles/dsh-service-panel-diagnostics-20261207-091000.zip",
+			filename: "dsh-service-panel-diagnostics-20261207-091000.zip",
+			bytes: 2048,
+			entries: ["diagnostics.txt", "manifest.json"],
+			data: "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
+		});
+	}
 	if (body.method === "read-log") {
 		const wanted = body.payload && body.payload.id ? body.payload.id : "restart:restart-2.log";
 		const meta = hostState.logs.filter((item) => item.id === wanted)[0] || hostState.logs[1];
@@ -860,6 +905,7 @@ const hostFetch = async function (url, init) {
 	const json = await response.json();
 	json.result.status.prefs = { channel: hostState.prefs.channel, pin: hostState.prefs.pin };
 	json.result.status.rollback = hostState.rollback;
+	json.result.status.recurring = hostState.recurring;
 	return { ok: true, json: async () => json };
 };
 
@@ -887,7 +933,7 @@ render(hostSettings);
 await settle();
 let hostPage = render(hostSettings);
 
-check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 10, byClass(hostPage, "dsc-set-row").length);
+check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 11, byClass(hostPage, "dsc-set-row").length);
 check("the update channel is named", textOf(hostPage).includes("更新通道"), textOf(hostPage));
 check("the pin row is named", textOf(hostPage).includes("锁定版本"), textOf(hostPage));
 
@@ -909,7 +955,10 @@ const pinInput = byClass(hostPage, "dsc-pin-input")[0];
 check("the pin is a text input", pinInput !== undefined && pinInput.type === "input", pinInput && pinInput.type);
 pinInput.props.onChange({ target: { value: "not-a-version" } });
 hostPage = render(hostSettings);
-const pinBox = byClass(hostPage, "dsc-pin")[0];
+// The recurring row reuses .dsc-pin for its time input, so the version pin is
+// the one that carries the pin input.
+const pinBoxOf = (page) => byClass(page, "dsc-pin").filter((item) => byClass(item, "dsc-pin-input").length > 0)[0];
+const pinBox = pinBoxOf(hostPage);
 check("the pin offers an apply button", pinBox !== undefined && buttonWithText(pinBox, "应用") !== null, pinBox && textOf(pinBox));
 buttonWithText(pinBox, "应用").props.onClick();
 await settle();
@@ -919,13 +968,13 @@ check("a malformed pin is never sent", hostCalls.filter((item) => item.method ==
 
 byClass(hostPage, "dsc-pin-input")[0].props.onChange({ target: { value: "0.4.4" } });
 hostPage = render(hostSettings);
-buttonWithText(byClass(hostPage, "dsc-pin")[0], "应用").props.onClick();
+buttonWithText(pinBoxOf(hostPage), "应用").props.onClick();
 await settle();
 hostPage = render(hostSettings);
 check("applying a pin asks the host", hostCalls.some((item) => item.method === "set-prefs" && item.payload.pin === "0.4.4"), JSON.stringify(hostCalls.filter((call) => call.method === "set-prefs")));
 check("the pinned version is shown", textOf(hostPage).includes("已锁定 0.4.4"), textOf(hostPage));
 
-buttonWithText(byClass(hostPage, "dsc-pin")[0], "清除").props.onClick();
+buttonWithText(pinBoxOf(hostPage), "清除").props.onClick();
 await settle();
 hostPage = render(hostSettings);
 check("clearing a pin asks the host", hostCalls.some((item) => item.method === "set-prefs" && item.payload.pin === null), JSON.stringify(hostCalls.filter((call) => call.method === "set-prefs")));
@@ -1078,6 +1127,80 @@ check("an empty history lists nothing", byClass(hist, "dsc-hist").length === 0, 
 historyElement.props.onClose();
 panelView = render(hostPanel);
 check("closing the history narrows the card", panelView.children[0].props["data-wide"] === "false", panelView.children[0].props["data-wide"]);
+
+// --- the recurring restart and the diagnostics bundle ------------------------
+// Both live on the host, not in the browser: the plan survives a restart and the
+// bundle is written even when this page cannot download it.
+hostPage = render(hostSettings);
+const recurringRowOf = (page) => byClass(page, "dsc-set-row").filter((item) => textOf(item).includes("每天或每周定时重启"))[0];
+let recurringRow = recurringRowOf(hostPage);
+check("the recurring row is offered", recurringRow !== undefined, textOf(hostPage));
+check("the host page grows one more row", byClass(hostPage, "dsc-set-row").length === 11, byClass(hostPage, "dsc-set-row").length);
+check("the row offers daily and weekly", byClass(recurringRow, "dsc-chip").length === 2, byClass(recurringRow, "dsc-chip").map(textOf).join(","));
+check("no weekday is shown before weekly is picked", textOf(recurringRow).includes("周一") === false, textOf(recurringRow));
+check("the row starts at 03:00", byClass(recurringRow, "dsc-time")[0].props.value === "03:00", byClass(recurringRow, "dsc-time")[0].props.value);
+
+byClass(recurringRow, "dsc-chip").filter((chip) => textOf(chip) === "每周")[0].props.onClick();
+hostPage = render(hostSettings);
+recurringRow = recurringRowOf(hostPage);
+check("weekly reveals the seven weekdays", byClass(recurringRow, "dsc-chip").length === 9, byClass(recurringRow, "dsc-chip").map(textOf).join(","));
+check("monday is the default weekday", byClass(recurringRow, "dsc-chip").filter((chip) => chip.props["data-active"] === "true").map(textOf).join(",") === "每周,周一", byClass(recurringRow, "dsc-chip").map((chip) => textOf(chip) + "=" + chip.props["data-active"]).join(","));
+
+// A time the host cannot parse must never leave the page.
+byClass(recurringRow, "dsc-time")[0].props.onChange({ target: { value: "3:5" } });
+hostPage = render(hostSettings);
+recurringRow = recurringRowOf(hostPage);
+buttonWithText(recurringRow, "应用").props.onClick();
+await settle();
+hostPage = render(hostSettings);
+recurringRow = recurringRowOf(hostPage);
+check("a malformed time is refused", textOf(recurringRow).includes("请填写 24 小时制的时间"), textOf(recurringRow));
+check("a malformed time is never sent", hostCalls.some((item) => item.method === "set-schedule") === false, JSON.stringify(hostCalls.map((call) => call.method)));
+
+byClass(recurringRow, "dsc-time")[0].props.onChange({ target: { value: "03:30" } });
+hostPage = render(hostSettings);
+recurringRow = recurringRowOf(hostPage);
+buttonWithText(recurringRow, "应用").props.onClick();
+await settle();
+hostPage = render(hostSettings);
+recurringRow = recurringRowOf(hostPage);
+const scheduleCall = hostCalls.filter((item) => item.method === "set-schedule").pop();
+check("applying a schedule asks the host", scheduleCall !== undefined && scheduleCall.payload.schedule.mode === "weekly" && scheduleCall.payload.schedule.at === "03:30" && scheduleCall.payload.schedule.weekday === 1, scheduleCall && JSON.stringify(scheduleCall.payload));
+check("the saved plan is confirmed", textOf(recurringRow).includes("已设置：every mon at 03:30"), textOf(recurringRow));
+check("the next run is shown", textOf(recurringRow).includes("下次"), textOf(recurringRow));
+check("a saved plan can be cleared", buttonWithText(recurringRow, "清除计划") !== null, textOf(recurringRow));
+// The panel surfaces the armed plan without opening the settings page.
+// It reads status once on mount, so a fresh mount is what a reload would do.
+hookStores.delete(hostPanel);
+render(hostPanel);
+await settle();
+byClass(render(hostPanel), "dsc-icon")[0].props.onClick();
+const panelWithPlan = render(hostPanel);
+check("the panel names the recurring plan", textOf(panelWithPlan).includes("定时重启计划"), textOf(panelWithPlan));
+check("the panel shows when it fires next", textOf(panelWithPlan).includes("下次"), textOf(panelWithPlan));
+
+buttonWithText(recurringRow, "清除计划").props.onClick();
+await settle();
+hostPage = render(hostSettings);
+recurringRow = recurringRowOf(hostPage);
+check("clearing the plan asks the host", hostCalls.some((item) => item.method === "set-schedule" && item.payload.schedule === null), JSON.stringify(hostCalls.filter((call) => call.method === "set-schedule")));
+check("a cleared plan is confirmed", textOf(recurringRow).includes("已清除定时重启计划"), textOf(recurringRow));
+check("a cleared plan offers no clear button", buttonWithText(recurringRow, "清除计划") === null, textOf(recurringRow));
+
+const bundleButton = findAll(hostPage, (item) => item.type === "button" && textOf(item) === "导出诊断包")[0];
+check("the diagnostics row offers a bundle", bundleButton !== undefined, textOf(hostPage));
+bundleButton.props.onClick();
+await settle();
+hostPage = render(hostSettings);
+check("exporting asks the host", hostCalls.some((item) => item.method === "export-bundle"), JSON.stringify(hostCalls.map((call) => call.method)));
+check("a page that cannot download names the host copy", textOf(hostPage).includes("dsh-service-panel-diagnostics-20261207-091000.zip") && textOf(hostPage).includes("C:/Users/test/.dsh/state/bundles"), textOf(hostPage));
+
+hostState.failBundle = "the archive could not be written";
+findAll(hostPage, (item) => item.type === "button" && textOf(item) === "导出诊断包")[0].props.onClick();
+await settle();
+hostPage = render(hostSettings);
+check("a failed bundle is reported", textOf(hostPage).includes("导出失败：the archive could not be written"), textOf(hostPage));
+hostState.failBundle = null;
 
 rmSync(root, { recursive: true, force: true });
 

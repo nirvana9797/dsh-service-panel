@@ -6,10 +6,10 @@
  * the recorded command line, and reported what it did in its log.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -75,14 +75,20 @@ process.on("SIGINT", () => {});
 // Prints the same token line the harness prints, so announce() reaches the
 // browser step and the suppression flag can be observed.
 const relaunchSource = `
-const { appendFileSync } = require("node:fs");
-appendFileSync(process.argv[2], "relaunched\\n");
-appendFileSync(process.argv[2], process.argv.includes("--no-open") ? "no-open\\n" : "open\\n");
-console.log("dsh web: http://127.0.0.1:" + process.argv[3] + "/?token=test-token");
-console.log("dsh web: opening the default browser; pass --no-open to disable");
+const { appendFileSync, readFileSync } = require("node:fs");
+const marker = process.argv[2];
+appendFileSync(marker, "relaunched\\n");
+appendFileSync(marker, process.argv.includes("--no-open") ? "no-open\\n" : "open\\n");
+const mode = process.argv[4] || "ready";
+const runs = readFileSync(marker, "utf8").split("relaunched").length - 1;
+const ready = mode === "ready" || (mode === "second" && runs >= 2);
+if (ready) {
+	console.log("dsh web: http://127.0.0.1:" + process.argv[3] + "/?token=test-token");
+	console.log("dsh web: opening the default browser; pass --no-open to disable");
+}
 `;
 
-async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relativeEntry, expectUpdateSkipped }) {
+async function scenario(label, { mode, update, rollback, exitTimeoutMs, returnTo, relativeEntry, expectUpdateSkipped, expectRollback, relaunchMode, fakeNpm }) {
 	const dir = mkdtempSync(join(tmpdir(), "dsc-helper-"));
 	const port = await freePort();
 	const logPath = join(dir, "helper.log");
@@ -92,6 +98,21 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 	writeFileSync(victimPath, victimSource, "utf8");
 	writeFileSync(targetPath, relaunchSource, "utf8");
 	writeFileSync(markerPath, "", "utf8");
+
+	// A stand-in npm keeps the rollback scenario offline: it records the install
+	// lines and succeeds, so the helper's own rollback logic is what gets tested.
+	let fakeDir = null;
+	if (fakeNpm) {
+		fakeDir = join(dir, "bin");
+		mkdirSync(fakeDir, { recursive: true });
+		const callsPath = join(dir, "npm-calls.txt");
+		writeFileSync(callsPath, "", "utf8");
+		if (process.platform === "win32") {
+			writeFileSync(join(fakeDir, "npm.cmd"), '@echo %* >> "' + callsPath + '"\r\n@exit /b 0\r\n', "utf8");
+		} else {
+			writeFileSync(join(fakeDir, "npm"), '#!/bin/sh\necho "$@" >> "' + callsPath + '"\nexit 0\n', { encoding: "utf8", mode: 0o755 });
+		}
+	}
 
 	const victim = spawn(process.execPath, [victimPath, String(port), mode], { stdio: "ignore" });
 	// Wait for the victim to actually hold the port before the helper starts.
@@ -106,12 +127,13 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 	const plan = {
 		pid: victim.pid,
 		node: process.execPath,
-		args: [relativeEntry ? "target.cjs" : targetPath, markerPath, String(port)],
+		args: [relativeEntry ? "target.cjs" : targetPath, markerPath, String(port), relaunchMode || "ready"],
 		cwd: dir,
 		env: { ...process.env, DSH_SERVICE_CONTROL_NO_BROWSER: "1" },
 		port,
 		log: logPath,
 		update: update || null,
+		rollback: rollback || null,
 		returnTo: returnTo || null,
 		exitTimeoutMs: exitTimeoutMs,
 		readyTimeoutMs: 1500,
@@ -119,11 +141,19 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 	const planPath = join(dir, "plan.json");
 	writeFileSync(planPath, JSON.stringify(plan, null, 2), "utf8");
 
+	// A stand-in npm is prepended to the helper's own PATH: installVersion runs
+	// npm as a child of the helper, so plan.env is the wrong place for it.
+	const helperEnv = { ...process.env, DSH_SERVICE_CONTROL_NO_BROWSER: "1" };
+	if (fakeDir !== null) {
+		for (const key of Object.keys(helperEnv)) {
+			if (key.toLowerCase() === "path") delete helperEnv[key];
+		}
+		helperEnv.PATH = fakeDir + delimiter + process.env.PATH;
+	}
 	const helper = spawn(process.execPath, [helperPath, planPath], {
 		stdio: "ignore",
 		env: {
-			...process.env,
-			DSH_SERVICE_CONTROL_NO_BROWSER: "1",
+			...helperEnv,
 			// Keep a real npm install out of the test: an unreachable registry fails fast.
 			npm_config_registry: "http://127.0.0.1:1/",
 			npm_config_fetch_retries: "0",
@@ -160,7 +190,10 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 	const helperStartedAt = logTime(log, "helper started");
 	const progressListeningAt = logTime(log, "progress page listening");
 	check(label + ": the progress page is up within two seconds", helperStartedAt !== null && progressListeningAt !== null && progressListeningAt - helperStartedAt <= 2000, { helperStartedAt, progressListeningAt });
-	check(label + ": the progress page reached ready", log.includes("progress ready at "), log.slice(-500));
+	const expectReady = expectRollback === undefined || expectRollback === "ok";
+	if (expectReady) {
+		check(label + ": the progress page reached ready", log.includes("progress ready at "), log.slice(-500));
+	}
 	const browserTargets = log.split(/\r?\n/).filter((line) => line.includes("browser suppressed by") || line.includes("browser opened at"));
 	check(label + ": exactly one browser target is opened", browserTargets.length === 1, browserTargets);
 	check(label + ": relaunched process ran", marker.includes("relaunched"), marker);
@@ -176,8 +209,40 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 			check(label + ": nothing was installed for an invalid target", !log.includes("installing "), log);
 		} else {
 			check(label + ": update was attempted", log.includes("installing "), log);
-			check(label + ": a failed update is reported, not fatal", log.includes("update failed"), log);
+			// The offline scenarios use a stand-in npm, so the install succeeds and
+			// the failure under test is the one after it (a server that never answers).
+			if (fakeNpm) {
+				check(label + ": the update installed", log.includes("update installed: " + update.package + "@" + update.version), log);
+			} else {
+				check(label + ": a failed update is reported, not fatal", log.includes("update failed"), log);
+			}
 		}
+	}
+
+	// The rollback is the whole point of these scenarios: an update that installs
+	// but never answers must restore the previous version exactly once.
+	const rollbackStarts = log.split(/\r?\n/).filter((line) => line.includes("auto rollback started")).length;
+	const npmCalls = fakeNpm && existsSync(join(dir, "npm-calls.txt")) ? readFileSync(join(dir, "npm-calls.txt"), "utf8") : "";
+	if (expectRollback === "ok") {
+		check(label + ": the update installed first", log.includes("update installed: " + update.package + "@" + update.version), log);
+		check(label + ": the rollback names the previous version", log.includes("auto rollback started: restoring " + rollback.package + "@" + rollback.version), log);
+		check(label + ": the previous version was installed", log.includes("auto rollback installed: " + rollback.package + "@" + rollback.version), log);
+		check(label + ": the restored version came up", log.includes("progress ready at "), log.slice(-500));
+		check(label + ": the rollback runs once", rollbackStarts === 1, rollbackStarts);
+		const updateAt = npmCalls.indexOf(update.package + "@" + update.version);
+		const backAt = npmCalls.indexOf(rollback.package + "@" + rollback.version);
+		check(label + ": npm installed both versions", updateAt >= 0 && backAt >= 0, npmCalls);
+		check(label + ": the rollback came after the update", updateAt >= 0 && backAt > updateAt, npmCalls);
+	}
+	if (expectRollback === "failed") {
+		check(label + ": the rollback was attempted exactly once", rollbackStarts === 1, rollbackStarts);
+		check(label + ": the previous version was installed", log.includes("auto rollback installed: " + rollback.package + "@" + rollback.version), log);
+		check(label + ": a second failure is reported", log.includes("auto rollback failed: the restored version did not become ready"), log.slice(-600));
+		check(label + ": a failed rollback never claims readiness", !log.includes("progress ready at "), log.slice(-400));
+	}
+	if (expectRollback === "none") {
+		check(label + ": no rollback without a target", !log.includes("auto rollback started"), log.slice(-400));
+		check(label + ": the timeout is still explained", log.includes("never answered on port"), log.slice(-400));
 	}
 	if (returnTo) {
 		// The token comes from the new process; everything else from the plan.
@@ -208,6 +273,34 @@ await scenario("invalid update target", {
 	update: { package: "foo & calc", version: "1.0.0", distTag: "latest" },
 	exitTimeoutMs: 6000,
 	expectUpdateSkipped: true,
+});
+
+// An update that installs but never answers rolls back to the recorded version.
+await scenario("auto rollback", {
+	mode: "exit",
+	update: { package: "@deepseek-ai/dsh", version: "0.15.0", distTag: "latest" },
+	rollback: { package: "@deepseek-ai/dsh", version: "0.14.2" },
+	fakeNpm: true,
+	relaunchMode: "second",
+	exitTimeoutMs: 6000,
+	expectRollback: "ok",
+});
+await scenario("auto rollback fails", {
+	mode: "exit",
+	update: { package: "@deepseek-ai/dsh", version: "0.15.0", distTag: "latest" },
+	rollback: { package: "@deepseek-ai/dsh", version: "0.14.2" },
+	fakeNpm: true,
+	relaunchMode: "silent",
+	exitTimeoutMs: 6000,
+	expectRollback: "failed",
+});
+await scenario("no rollback without a target", {
+	mode: "exit",
+	update: { package: "@deepseek-ai/dsh", version: "0.15.0", distTag: "latest" },
+	fakeNpm: true,
+	relaunchMode: "silent",
+	exitTimeoutMs: 6000,
+	expectRollback: "none",
 });
 
 // A damaged plan must leave a diagnosable failure instead of a silent crash.
@@ -256,4 +349,4 @@ if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);
 }
-console.log("helper smoke: OK (6 scenarios)");
+console.log("helper smoke: OK (9 scenarios)");

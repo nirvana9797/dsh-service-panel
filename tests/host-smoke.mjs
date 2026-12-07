@@ -5,7 +5,7 @@
  * envelope, status code, or method gate fails here instead of in the browser.
  */
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -270,6 +270,58 @@ check("status offers a rollback slot", afterPrefs.status.rollback !== null && ty
 check("status reports no scheduled restart", afterPrefs.status.scheduledRestart === null, afterPrefs.status.scheduledRestart);
 const nothingScheduled = JSON.parse((await call("POST", "cancel-schedule")).body).result;
 check("cancelling nothing is refused", nothingScheduled.ok === false && nothingScheduled.error.code === "nothing-scheduled", nothingScheduled);
+
+// --- the recurring restart and the diagnostics bundle ------------------------
+// Nothing is scheduled on a fresh profile, and asking is never destructive.
+const noSchedule = JSON.parse((await call("POST", "get-schedule")).body).result;
+check("get-schedule answers ok", noSchedule.ok === true && noSchedule.action === "get-schedule", noSchedule);
+check("a fresh profile has no schedule", noSchedule.schedule === null && noSchedule.armed === false && noSchedule.nextAt === null, noSchedule);
+check("no schedule means no description", noSchedule.description === null, noSchedule.description);
+
+const badSchedule = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "hourly", at: "03:00" } })).body).result;
+check("an unknown schedule mode is refused", badSchedule.ok === false && badSchedule.error.code === "invalid-schedule", badSchedule);
+const badClock = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "daily", at: "25:00" } })).body).result;
+check("an impossible time is refused", badClock.ok === false && badClock.error.code === "invalid-schedule", badClock);
+const noWeekday = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "weekly", at: "03:00" } })).body).result;
+check("a weekly schedule needs a weekday", noWeekday.ok === false && noWeekday.error.code === "invalid-schedule", noWeekday);
+
+const setDaily = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "daily", at: "3:30" } })).body).result;
+check("set-schedule stores a daily time", setDaily.ok === true && setDaily.schedule.mode === "daily" && setDaily.schedule.at === "03:30", setDaily);
+check("a stored schedule is armed", setDaily.armed === true && Number.isFinite(Date.parse(setDaily.nextAt)), setDaily);
+check("a stored schedule is described", setDaily.description === "every day at 03:30", setDaily.description);
+const armedDaily = JSON.parse((await call("POST", "get-schedule")).body).result;
+check("the daily schedule survives a re-read", armedDaily.schedule !== null && armedDaily.schedule.at === "03:30" && armedDaily.armed === true, armedDaily);
+
+const setWeekly = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "weekly", at: "21:05", weekday: 5 } })).body).result;
+check("set-schedule replaces it with a weekly time", setWeekly.ok === true && setWeekly.schedule.mode === "weekly" && setWeekly.schedule.weekday === 5 && setWeekly.schedule.at === "21:05", setWeekly);
+check("a weekly schedule is described by day", setWeekly.description === "every fri at 21:05", setWeekly.description);
+check("the next weekly run lands on that weekday", new Date(setWeekly.nextAt).getDay() === 5 && new Date(setWeekly.nextAt).getHours() === 21, setWeekly.nextAt);
+const statusWithSchedule = JSON.parse((await call("POST", "status")).body).result;
+check("status reports the recurring restart", statusWithSchedule.status.recurring !== null && statusWithSchedule.status.recurring.armed === true && statusWithSchedule.status.recurring.schedule.weekday === 5, statusWithSchedule.status.recurring);
+const clearedSchedule = JSON.parse((await call("POST", "set-schedule", { schedule: null })).body).result;
+check("a null schedule clears it", clearedSchedule.ok === true && clearedSchedule.schedule === null && clearedSchedule.armed === false, clearedSchedule);
+check("clearing says so", clearedSchedule.message === "the recurring restart was cleared", clearedSchedule.message);
+const afterClear = JSON.parse((await call("POST", "get-schedule")).body).result;
+check("the cleared schedule stays cleared", afterClear.schedule === null && afterClear.nextAt === null, afterClear);
+
+// The bundle is what a user attaches to a bug report: it has to exist, decode,
+// and carry the report, the self check and a manifest.
+const bundleRes = await call("POST", "export-bundle");
+check("export-bundle answers 200", bundleRes.statusCode === 200, bundleRes.statusCode);
+const bundle = JSON.parse(bundleRes.body).result;
+check("export-bundle answers ok", bundle.ok === true, bundle);
+check("the bundle is named like a timestamped archive", /^dsh-service-panel-diagnostics-[0-9]{8}-[0-9]{6}\.zip$/.test(bundle.filename), bundle.filename);
+check("the bundle reports its size", typeof bundle.bytes === "number" && bundle.bytes > 0, bundle.bytes);
+check("the bundle travels as base64", typeof bundle.data === "string" && bundle.data.length > 0, typeof bundle.data);
+const decodedBundle = Buffer.from(bundle.data, "base64");
+check("the base64 decodes to the reported size", decodedBundle.length === bundle.bytes, decodedBundle.length);
+check("the archive starts with a zip signature", decodedBundle[0] === 0x50 && decodedBundle[1] === 0x4b, decodedBundle.subarray(0, 4).toString("hex"));
+check("the bundle lists its entries", Array.isArray(bundle.entries) && bundle.entries.some((entry) => entry.name === "diagnostics.txt"), bundle.entries);
+check("the bundle keeps a manifest", bundle.entries.some((entry) => entry.name === "manifest.json"), bundle.entries);
+check("the bundle carries the self check", bundle.entries.some((entry) => entry.name === "self-check.json"), bundle.entries);
+check("the bundle carries the history", bundle.entries.some((entry) => entry.name === "history.json"), bundle.entries);
+check("the bundle is written on disk", typeof bundle.path === "string" && existsSync(bundle.path), bundle.path);
+check("the bundle path sits under the state folder", bundle.path.includes("bundles"), bundle.path);
 
 // --- self check and the history page -----------------------------------------
 const selfCheckRes = await call("POST", "self-check");
