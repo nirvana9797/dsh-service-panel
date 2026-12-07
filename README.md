@@ -104,7 +104,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 ### 最小权限
 
-插件只操作自己：`process.pid`、`process.execPath`、`process.argv`，以及自己状态目录下的计划和日志。
+插件只操作自己：`process.pid`、`process.execPath`、`process.argv`，以及自己状态目录下的计划、日志与 `settings.json`；此外**只读**宿主的启动日志目录（`DSH_HOME/logs` 下的 `startup-*.log`）供查看器显示，从不写入、不删除，读取也只接受宿主自己给出的 id。
 **不扫描进程表、不枚举端口、不碰任何其它进程**；需要停旧进程时，只对计划里记录的那一个 PID 动手——Windows 上调用
 `taskkill /PID <pid> /F`（不加 `/T`，因为助手本身是它的子进程），macOS / Linux 上对同一 PID 发 `SIGKILL`。
 
