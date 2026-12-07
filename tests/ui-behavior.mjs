@@ -126,6 +126,8 @@ const server = {
 	resources: { rssBytes: 134217728, heapUsedBytes: 67108864, heapTotalBytes: 100663296, cpuPercent: 2.5, sampledAt: "2026-12-03T00:00:00.000Z" },
 	updateAvailable: false,
 	latest: "0.2.2-rc.5",
+	compat: { total: 0, checked: 0, skipped: 0, plugins: [] },
+	compatError: null,
 	active: [],
 	history: null,
 	scheduledStop: null,
@@ -174,6 +176,10 @@ const fetchStub = async function (url, init) {
 				checkedAt: "2026-12-03T00:00:00.000Z"
 			}
 		};
+	} else if (body.method === "check-plugin-compat") {
+		result = server.compatError === null
+			? { ok: true, compatibility: Object.assign({}, server.compat, { target: body.payload && body.payload.version }) }
+			: { ok: false, error: { code: "check-failed", message: server.compatError } };
 	} else if (!server.online) {
 		throw new Error("connection refused");
 	} else if (body.method === "stop" && body.payload && (body.payload.delayMs || body.payload.waitForIdle)) {
@@ -613,6 +619,85 @@ card = render();
 const delayedText = textOf(card);
 check("a delayed stop keeps the page alive", delayedText.includes("秒后失效") === false, delayedText);
 check("a delayed stop stays on the idle actions", findByText(card, "重启服务") !== null, delayedText);
+
+// --- the update confirmation warns about incompatible plugins ----------------
+server.updateAvailable = true;
+server.latest = "0.3.0";
+server.compat = {
+	total: 2,
+	checked: 2,
+	skipped: 0,
+	plugins: [{ name: "dsh-legacy", version: "0.4.0", requirements: { "engines.dsh": ">=0.4.0" }, enabled: true }]
+};
+server.compatError = null;
+resetPanel();
+openCard();
+await settle();
+card = render();
+check("an update is offered", findByText(card, "更新到 0.3.0") !== null, textOf(card));
+findByText(card, "更新到 0.3.0").props.onClick();
+card = render();
+check("the update probes plugin compatibility", textOf(card).includes("正在检查已安装插件的兼容性"), textOf(card));
+await settle();
+card = render();
+const compatText = textOf(card);
+check("the update confirmation warns about incompatible plugins", compatText.includes("发现 1 个已安装插件可能不兼容 0.3.0"), compatText);
+check("the warning names the plugin", compatText.includes("dsh-legacy @ 0.4.0"), compatText);
+check("the warning shows the requirement", compatText.includes("engines.dsh >=0.4.0"), compatText);
+check("the primary action is explicit about the risk", findByText(card, "仍要更新并重启") !== null, compatText);
+const compatCall = rpcCalls.filter((call) => call.method === "check-plugin-compat").pop();
+check("the probe asks for the target version", compatCall !== undefined && compatCall.payload && compatCall.payload.version === "0.3.0", compatCall && compatCall.payload);
+findByText(card, "取消").props.onClick();
+card = render();
+check("cancelling the update returns to idle", findByText(card, "重启服务") !== null, textOf(card));
+
+// A clean check still states what was checked.
+server.compat = { total: 3, checked: 3, skipped: 0, plugins: [] };
+resetPanel();
+openCard();
+await settle();
+card = render();
+findByText(card, "更新到 0.3.0").props.onClick();
+await settle();
+card = render();
+check("a clean check reports no compatibility issue", textOf(card).includes("未发现与 0.3.0 的兼容性问题"), textOf(card));
+check("a clean check keeps the normal update action", findByText(card, "更新并重启") !== null && findByText(card, "仍要更新并重启") === null, textOf(card));
+findByText(card, "取消").props.onClick();
+render();
+
+// A failed check warns but never blocks the update.
+server.compatError = "plugin manager unavailable";
+resetPanel();
+openCard();
+await settle();
+card = render();
+findByText(card, "更新到 0.3.0").props.onClick();
+await settle();
+card = render();
+check("a failed compatibility check is explained", textOf(card).includes("无法检查已安装插件的兼容性"), textOf(card));
+check("a failed compatibility check still allows the update", findByText(card, "更新并重启") !== null, textOf(card));
+findByText(card, "取消").props.onClick();
+render();
+
+// Unreadable manifests are not a clean bill of health.
+server.compatError = null;
+server.compat = { total: 2, checked: 0, skipped: 2, plugins: [] };
+resetPanel();
+openCard();
+await settle();
+card = render();
+findByText(card, "更新到 0.3.0").props.onClick();
+await settle();
+card = render();
+check("unreadable plugins are reported as unchecked", textOf(card).includes("版本信息无法读取"), textOf(card));
+check("an unreadable check still allows the update", findByText(card, "更新并重启") !== null, textOf(card));
+findByText(card, "取消").props.onClick();
+render();
+
+server.updateAvailable = false;
+server.latest = "0.2.2-rc.5";
+server.compat = { total: 0, checked: 0, skipped: 0, plugins: [] };
+server.compatError = null;
 
 // --- another tab ending the service is reported here too --------------------
 resetPanel();

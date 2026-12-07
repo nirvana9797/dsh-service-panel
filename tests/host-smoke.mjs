@@ -26,6 +26,19 @@ let handler = null;
 let rejection = undefined;
 let effectDisposers = 0;
 
+// A small profile inventory lets check-plugin-compat exercise the real handler.
+const installedBundles = [
+	{ name: "dsh-good", version: "1.0.0", installed: true, enabled: true, availability: "profile" },
+	{ name: "dsh-old", version: "2.0.0", installed: true, enabled: false, availability: "profile" },
+	{ name: "dsh-missing", version: "3.0.0", installed: true, enabled: true, availability: "missing" },
+	{ name: "dsh-not-installed", version: "4.0.0", installed: false, enabled: false, availability: "profile" },
+	{ name: "dsh-skipped", version: "5.0.0", installed: true, enabled: true, availability: "profile" },
+];
+const installedManifests = {
+	"dsh-good": { name: "dsh-good", version: "1.0.0", engines: { dsh: ">=0.2.0" } },
+	"dsh-old": { name: "dsh-old", version: "2.0.0", peerDependencies: { "@deepseek-ai/dsh": ">=0.3.0" } },
+};
+
 const ctx = {
 	logger() {
 		return {
@@ -48,6 +61,18 @@ const ctx = {
 	connection: {
 		requestRejection: () => rejection,
 	},
+	pluginManager: {
+		async listBundles() {
+			return installedBundles;
+		},
+	},
+	pluginPackages: {
+		packageOf(name) {
+			const manifest = installedManifests[name];
+			return manifest ? { name, version: manifest.version, dir: "C:/plugins/" + name, manifestPath: "C:/plugins/" + name + "/package.json", manifest } : undefined;
+		},
+	},
+	baseUrl: "file:///C:/profile/",
 	effect(fn) {
 		fn();
 	},
@@ -183,6 +208,22 @@ const pluginUpdate = JSON.parse(pluginRes.body).result;
 check("an unreachable registry fails the plugin check too", pluginUpdate.ok === false, pluginUpdate);
 check("check-plugin-update error code", pluginUpdate.error.code === "check-failed", pluginUpdate.error);
 check("check-plugin-update reports the installed plugin version", typeof pluginUpdate.error.details.installed === "string", pluginUpdate.error.details);
+
+// --- plugin compatibility probe ---------------------------------------------
+const compatRes = await call("POST", "check-plugin-compat", { version: "0.2.3" });
+check("check-plugin-compat answers 200", compatRes.statusCode === 200, compatRes.statusCode);
+const compat = JSON.parse(compatRes.body).result;
+check("check-plugin-compat succeeds", compat.ok === true, compat);
+check("check-plugin-compat echoes the target", compat.compatibility && compat.compatibility.target === "0.2.3", compat.compatibility);
+check("check-plugin-compat skips missing and uninstalled bundles", compat.compatibility && compat.compatibility.total === 3, compat.compatibility);
+check("check-plugin-compat counts readable manifests", compat.compatibility && compat.compatibility.checked === 2, compat.compatibility);
+check("check-plugin-compat counts unreadable manifests", compat.compatibility && compat.compatibility.skipped === 1, compat.compatibility);
+check("check-plugin-compat reports the disabled mismatch", compat.compatibility && compat.compatibility.plugins.length === 1 && compat.compatibility.plugins[0].name === "dsh-old" && compat.compatibility.plugins[0].enabled === false, compat.compatibility && compat.compatibility.plugins);
+const compatCleanRes = await call("POST", "check-plugin-compat", { version: "0.3.0" });
+const compatClean = JSON.parse(compatCleanRes.body).result;
+check("a compatible target reports no plugins", compatClean.ok === true && compatClean.compatibility.plugins.length === 0, compatClean);
+const compatInvalid = JSON.parse((await call("POST", "check-plugin-compat", {})).body).result;
+check("a missing target version is rejected", compatInvalid.ok === false && compatInvalid.error.code === "invalid-version", compatInvalid);
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));

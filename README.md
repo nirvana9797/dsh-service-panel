@@ -19,7 +19,7 @@
 - **重启服务**：退出当前进程，由 detached 助手用完全相同的命令行重新拉起 dsh；助手先打开一个本地「重启进度页」，DSH 打印新 token 后页面自动跳转，并**回到你原来那个页面**；原面板标签页在倒计时结束后会先尝试自动关闭，浏览器拒绝时再提示手动关闭
 - **关闭服务**：只退出，不重新拉起。危险操作按钮不铺整块红底，只用主题的错误色做描边与淡色填充
 - **检查更新**：执行 `npm view @deepseek-ai/dsh@latest version`，与当前安装版本比对
-- **更新到 x.y.z**（有更新时出现）：旧进程退出后由助手执行 `npm install -g @deepseek-ai/dsh@x.y.z`，再拉起服务
+- **更新到 x.y.z**（有更新时出现）：先检查已安装插件声明的 DSH 兼容范围，若有不兼容的插件会列出版本与要求，由用户选择「仍要更新并重启」或取消；确认后旧进程退出，由助手执行 `npm install -g @deepseek-ai/dsh@x.y.z`，再拉起服务
 
 ### 安全检查（默认开启）
 
@@ -117,7 +117,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 | 部分 | 文件 | 说明 |
 | --- | --- | --- |
-| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / restart / stop / cancel-stop），用 `ctx.effect` 随插件卸载注销 |
+| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / check-plugin-update / check-plugin-compat / restart / stop / cancel-stop），用 `ctx.effect` 随插件卸载注销 |
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射 |
 | 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；先开本地进度页，等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
@@ -183,16 +183,17 @@ Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额�
 | 套件 | 覆盖 |
 | --- | --- |
 | `client-smoke.mjs` | 收起/展开渲染、减号图标、点击外部收起、中英双语文案 |
-| `ui-behavior.mjs` | Esc / 触摸收起、二次确认与取消、运行时长、**内存 / CPU 两行**、离线态、**安全闸拦截与强行继续**、**延迟与等空闲关闭**、**取消定时关闭**、**失败诊断与连续失败**、**上报当前视图**、按钮配色、字典键位对齐 |
+| `ui-behavior.mjs` | Esc / 触摸收起、二次确认与取消、运行时长、**内存 / CPU 两行**、离线态、**安全闸拦截与强行继续**、**延迟与等空闲关闭**、**取消定时关闭**、**失败诊断与连续失败**、**上报当前视图**、**升级前插件不兼容提醒与选择**、按钮配色、字典键位对齐 |
 | `activity-unit.mjs` | 活跃探测：running agent / running·stopping job 计入，completed 与 idle 不计，服务缺失时不拦 |
 | `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理 |
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
 | `helper-smoke.mjs` | 重启 helper 六种场景（正常退出、顽固进程、更新失败、**恢复上次视图**、**相对入口路径**、**篡改的更新目标被跳过**）、**重启进度页与就绪跳转**、**计划文件读后即删**、损坏计划的失败日志 |
 | `progress-page-unit.mjs` | 进度页与本地服务：页面 200 / HTML、状态阶段与 readyUrl、日志路径、未知路径 404、关闭后端口释放 |
-| `host-smoke.mjs` | HTTP 门禁：方法、body 上限（413 且不销毁连接）、畸形 JSON、401/403、未知端点、宿主与插件两条更新检查的失败路径、**status 的资源与日志目录字段**、**诊断信息端点** |
+| `host-smoke.mjs` | HTTP 门禁：方法、body 上限（413 且不销毁连接）、畸形 JSON、401/403、未知端点、宿主与插件两条更新检查的失败路径、**升级前的插件兼容探测**、**status 的资源与日志目录字段**、**诊断信息端点** |
 | `browser-unit.mjs` | 浏览器启动命令：Windows 不经过 cmd.exe、URL 中的 `&` 与 token 完整保留；macOS / Linux 分支 |
 | `settings-unit.mjs` | 三平台自启动文件的生成与拒绝（`.cmd` / `.plist` / `.desktop`）、`set-autostart` 端点、设置页六项（四项偏好 + 日志目录 + 诊断复制）的读写与失败提示、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**启动时是否打开浏览器的子开关（命令里 `--no-open` 的增删）**、**图标只画 glyph、主题插件主色接管**、**Star 外链、版本胶囊常显与点它自检**、**打开日志目录**、**诊断信息复制到剪贴板** |
 | `darwin-autostart.mjs` | macOS LaunchAgent 全流程：路径、XML 转义、`--no-open` 往返、单一文件、删除；真机上额外跑 `plutil -lint` |
+| `plugin-compat-unit.mjs` | 已安装插件 DSH 兼容探测：semver 范围（含 `^` / `~` / `||` / 连字符 / 预发布）、`engines.dsh` 与 `peerDependencies` 优先级、缺失清单跳过、错误路径 |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 
