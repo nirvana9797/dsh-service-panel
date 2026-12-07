@@ -161,8 +161,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.11.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.11.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.12.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.12.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -170,14 +170,14 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（12 个套件）
+node tests/run-all.mjs                                  # 离线全套（13 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
 没有 Mac 也能验证 macOS 分支：`darwin-autostart.mjs` 用 `platform="darwin"` 跑真实的
 `~/Library/LaunchAgents` 写 / 读 / 删流程（把 `HOME` / `USERPROFILE` 指向临时目录），
 Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额外调用
-`plutil -lint` 校验 launchd 将读取的 plist。Linux 上全套 12/12 通过；Windows 上除
+`plutil -lint` 校验 launchd 将读取的 plist。Linux 上全套 13/13 通过；Windows 上除
 `helper-smoke` / `progress-page-unit` 需要允许回环监听的环境外，其余 10 个通过。
 
 | 套件 | 覆盖 |
