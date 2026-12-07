@@ -5,6 +5,18 @@
  * envelope, status code, or method gate fails here instead of in the browser.
  */
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Keep every path the host resolves inside a temp profile. The self check proves
+// the state directory is writable, and that probe must never land in the
+// developer's real profile.
+const profile = mkdtempSync(join(tmpdir(), "dsc-host-"));
+process.env.LOCALAPPDATA = profile;
+process.env.XDG_STATE_HOME = profile;
+process.env.HOME = profile;
+process.env.USERPROFILE = profile;
 
 // Make the update check fail fast instead of reaching the real registry.
 process.env.npm_config_registry = "http://127.0.0.1:1/";
@@ -244,12 +256,48 @@ const badChannel = JSON.parse((await call("POST", "set-prefs", { channel: "night
 check("an unknown channel is refused", badChannel.ok === false && badChannel.error.code === "invalid-channel", badChannel);
 const badPin = JSON.parse((await call("POST", "set-prefs", { pin: "latest" })).body).result;
 check("a non-version pin is refused", badPin.ok === false && badPin.error.code === "invalid-version", badPin);
+const written = JSON.parse((await call("POST", "set-prefs", { channel: "next", pin: "0.9.9" })).body).result;
+check("set-prefs stores the channel and the pin", written.ok === true && written.prefs.channel === "next" && written.prefs.pin === "0.9.9", written);
+const reread = JSON.parse((await call("POST", "get-prefs")).body).result;
+check("a preference survives the round trip", reread.prefs.channel === "next" && reread.prefs.pin === "0.9.9", reread.prefs);
+const cleared = JSON.parse((await call("POST", "set-prefs", { pin: null })).body).result;
+check("a null pin clears only the pin", cleared.ok === true && cleared.prefs.pin === null && cleared.prefs.channel === "next", cleared);
+const backToLatest = JSON.parse((await call("POST", "set-prefs", { channel: "latest" })).body).result;
+check("a channel patch keeps the other field", backToLatest.ok === true && backToLatest.prefs.channel === "latest" && backToLatest.prefs.pin === null, backToLatest);
+const afterPrefs = JSON.parse((await call("POST", "status")).body).result;
+check("status reports the stored preferences", afterPrefs.status.prefs.channel === "latest" && afterPrefs.status.prefs.pin === null, afterPrefs.status.prefs);
+check("status offers a rollback slot", afterPrefs.status.rollback !== null && typeof afterPrefs.status.rollback.available === "boolean", afterPrefs.status.rollback);
+check("status reports no scheduled restart", afterPrefs.status.scheduledRestart === null, afterPrefs.status.scheduledRestart);
 const nothingScheduled = JSON.parse((await call("POST", "cancel-schedule")).body).result;
 check("cancelling nothing is refused", nothingScheduled.ok === false && nothingScheduled.error.code === "nothing-scheduled", nothingScheduled);
+
+// --- self check and the history page -----------------------------------------
+const selfCheckRes = await call("POST", "self-check");
+check("self-check answers 200", selfCheckRes.statusCode === 200, selfCheckRes.statusCode);
+const selfCheck = JSON.parse(selfCheckRes.body).result;
+check("self-check answers ok", selfCheck.ok === true, selfCheck);
+check("self-check lists every probe", Array.isArray(selfCheck.checks) && selfCheck.checks.length === 9, selfCheck.checks && selfCheck.checks.length);
+check("self-check names the probes", selfCheck.checks.map((entry) => entry.id).join(",") === "node,node-binary,helper,state-dir,logs-dir,port,history,prefs,disk", selfCheck.checks.map((entry) => entry.id));
+check("self-check proves the state folder is writable", selfCheck.checks.some((entry) => entry.id === "state-dir" && entry.status === "pass"), selfCheck.checks);
+check("self-check reports the port it serves", selfCheck.checks.some((entry) => entry.id === "port" && entry.status === "pass" && entry.origin === "http://127.0.0.1:18099"), selfCheck.checks);
+check("self-check summary counts the probes", selfCheck.summary.pass + selfCheck.summary.warn + selfCheck.summary.fail === selfCheck.checks.length, selfCheck.summary);
+check("self-check is timestamped", Number.isFinite(Date.parse(selfCheck.checkedAt)), selfCheck.checkedAt);
+
+const historyRes = await call("POST", "list-history", { limit: 3 });
+check("list-history answers 200", historyRes.statusCode === 200, historyRes.statusCode);
+const historyPage = JSON.parse(historyRes.body).result;
+check("list-history answers ok", historyPage.ok === true, historyPage);
+check("list-history pages", Array.isArray(historyPage.entries) && historyPage.entries.length <= 3, historyPage.entries);
+check("list-history reports both totals", typeof historyPage.total === "number" && typeof historyPage.allTotal === "number", historyPage);
+check("list-history carries stats", historyPage.stats !== null && typeof historyPage.stats === "object" && "averageMs" in historyPage.stats, historyPage.stats);
+check("list-history is newest first", historyPage.entries.every((entry, index) => index === 0 || Date.parse(historyPage.entries[index - 1].at) >= Date.parse(entry.at)), historyPage.entries);
+const badHistoryFilter = JSON.parse((await call("POST", "list-history", { outcome: "nope" })).body).result;
+check("an unknown history filter is ignored", badHistoryFilter.ok === true && badHistoryFilter.total === historyPage.allTotal, badHistoryFilter);
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);
 }
+rmSync(profile, { recursive: true, force: true });
 console.log("host smoke: OK (" + logs.length + " log lines)");
 process.exit(0);

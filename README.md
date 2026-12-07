@@ -70,6 +70,15 @@
 
 连续失败会在面板上带出次数，宿主启动时也会 `logger.warn` 一条，避免"点了没反应"。
 
+### 重启历史列表
+
+面板上的「历史」一行把 `history.json` 里的记录摊成一张表，不用翻日志：
+
+- 最新在前，每行是时间、动作（重启 / 停止）· 触发方式（手动 / 看门狗）、版本（换过版本时写成 `旧 → 新`）、耗时与结果
+- 顶部四个过滤（全部 / 成功 / 失败 / 取消）直接交给宿主做（`list-history`），浏览器只持有当前这一页；统计行给出「共几次 · 失败几次 · 平均几秒」
+- 「复制 JSON」把当前这一页连同 `exportedAt` 写进剪贴板，贴 issue 或留档都够用
+- **「成功」只算真的起来了**：请求被接受（`ok: true`）但结果没起来的记录仍算失败，免得把失败当成功
+
 ### 日志查看器
 
 面板上的「日志」一行和设置页的「日志文件」打开的是同一个查看器，不用离开 DSH 去找文件：
@@ -92,6 +101,21 @@
 | 更新被锁在某个版本 | 清除锁定（`clear-pin`） |
 
 文本本身也补了 `scheduledRestart`、`rollback`、`prefs` 三行，贴 issue 时不用再手写这些状态。
+
+### 自检
+
+设置页「诊断信息」行里的「运行自检」与面板上的「自检」一行，跑的是同一个 `self-check`：九项探测，每项只有 `pass` / `warn` / `fail`，`fail` 表示**对应功能现在不可用**：
+
+| 探测 | 看什么 |
+| --- | --- |
+| Node 版本 / node 可执行文件 | 是否满足 `engines`；`process.execPath` 还在不在 |
+| 重启助手 | `relaunch-helper.mjs` 能不能找到 |
+| 状态目录 / 宿主日志目录 | 能不能写（真的写一个探针文件再删掉）、能不能读、有几个日志 |
+| 监听端口 | 端口是否仍由自己持有，顺带给出访问地址 |
+| 重启历史 / 更新偏好 | 文件缺失算正常；损坏给 `corrupt`，并写明已回落默认值 |
+| 磁盘空间 | 还剩多少，装不装得下更新 |
+
+失败项直接带一句人话（`低于要求的 v20`、`空间不足，装不下更新` 等），不用再对着错误码猜。宿主比面板旧时也不会白屏，会明说「自检失败：unknown method」。
 
 ### 重启后回到原页面
 
@@ -135,7 +159,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 | **图标样式** | 浏览器 | 右下角按钮用电源 / 重启 / 停止三种图形之一，只画图标、不带文字 |
 | **图标颜色** | 浏览器 | 「跟随主题」用 harness 的强调色；「跟随插件」借用主题插件的主色（已适配 Claude Style 与壁纸引擎），选它时行尾会显示**实际取到的色值**，取不到就写「未检测到」 |
 | **日志目录** | 宿主 | 显示宿主写日志的目录（`DSH_HOME` 下的 `logs`，默认 `~/.dsh/logs`），一键用系统文件管理器打开；路径由宿主返回，不由浏览器拼接 |
-| **复制诊断信息** | 浏览器 | 把版本、运行状态、资源占用、定时重启、回滚与偏好整理成一段文本复制到剪贴板，并附一组**可执行建议**（读哪份日志 / 打开日志目录 / 回滚 / 清除锁定）；**不含启动命令行与环境变量**，方便直接贴进 issue |
+| **复制诊断信息 / 运行自检** | 浏览器 | 前者把版本、运行状态、资源占用、定时重启、回滚与偏好整理成一段文本复制到剪贴板，并附一组**可执行建议**（读哪份日志 / 打开日志目录 / 回滚 / 清除锁定）；**不含启动命令行与环境变量**，方便直接贴进 issue。后者在同一行右侧打开自检报告 |
 | **本插件版本 / 更新** | npm | 不在下面的行里，而是顶部横栏右侧那枚胶囊：常显当前版本，点击执行 `npm view dsh-service-panel@latest version`，只比对本插件自己的包；有新版变成 `x → y` 并提示装完重启一次 |
 | **日志文件** | 宿主 | 打开日志查看器：宿主启动日志与最近的重启日志，正文只读末尾 128 KB；列表由宿主给 id，浏览器传不了路径 |
 | **更新通道** | 宿主 | `latest` / `next` / `rc` 三选一，决定检查更新时问哪个 dist-tag；存在状态目录的 `settings.json` |
@@ -174,9 +198,10 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 | 部分 | 文件 | 说明 |
 | --- | --- | --- |
-| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / check-plugin-update / check-plugin-compat / restart / stop / cancel-stop / list-logs / read-log / get-prefs / set-prefs / schedule-restart / cancel-schedule / rollback），用 `ctx.effect` 随插件卸载注销 |
+| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / check-plugin-update / check-plugin-compat / restart / stop / cancel-stop / list-logs / read-log / get-prefs / set-prefs / schedule-restart / cancel-schedule / rollback / self-check / list-history），用 `ctx.effect` 随插件卸载注销 |
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
-| 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射；每条记录还带 `fromVersion`，回滚靠它 |
+| 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射；每条记录还带 `fromVersion`，回滚靠它；`queryHistory` 负责分页、按结果 / 动作筛选与统计（「成功」按结算结果算，不按请求是否被接受） |
+| 自检 | lib/self-check.js | 九项只读探测：Node 与 `execPath`、助手文件、状态目录（写探针再删）、宿主日志目录、监听端口、两份 JSON、磁盘余量；每项给 `pass` / `warn` / `fail` 加一个错误码 |
 | 日志读取 | lib/logs.js | 列宿主启动日志与重启日志、按 id 读末尾 128 KB；只认自己给的 id，拒绝路径穿越 |
 | 更新偏好 | lib/host-prefs.js | 状态目录 `settings.json` 的通道 / 锁定版本读写：原子写、坏文件回落默认、非法值给明确错误码 |
 | 重启助手 | lib/relaunch-helper.mjs | 用 `process.execPath` 直接跑，绝不经过 shell；先开本地进度页，等旧进程的**监听端口关闭**（不是等 pid 消失）→ 需要时 `npm install -g` → 以同一命令行重新 spawn |
@@ -223,8 +248,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.12.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.12.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.14.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.14.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -232,32 +257,33 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（15 个套件）
+node tests/run-all.mjs                                  # 离线全套（16 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
 没有 Mac 也能验证 macOS 分支：`darwin-autostart.mjs` 用 `platform="darwin"` 跑真实的
 `~/Library/LaunchAgents` 写 / 读 / 删流程（把 `HOME` / `USERPROFILE` 指向临时目录），
 Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额外调用
-`plutil -lint` 校验 launchd 将读取的 plist。Linux 与 Windows 上全套 15/15 通过；
-`helper-smoke` / `progress-page-unit` 需要允许回环监听的环境，受限沙箱里这两个会失败，其余 13 个仍可跑。
+`plutil -lint` 校验 launchd 将读取的 plist。Linux 与 Windows 上全套 16/16 通过；
+`helper-smoke` / `progress-page-unit` 需要允许回环监听的环境，受限沙箱里这两个会失败，其余 14 个仍可跑。
 
 | 套件 | 覆盖 |
 | --- | --- |
 | `client-smoke.mjs` | 收起/展开渲染、减号图标、点击外部收起、中英双语文案 |
 | `ui-behavior.mjs` | Esc / 触摸收起、二次确认与取消、运行时长、**内存 / CPU 两行**、离线态、**安全闸拦截与强行继续**、**延迟与等空闲关闭**、**取消定时关闭**、**失败诊断与连续失败**、**上报当前视图**、**升级前插件不兼容提醒与选择**、按钮配色、字典键位对齐 |
 | `activity-unit.mjs` | 活跃探测：running agent / running·stopping job 计入，completed 与 idle 不计，服务缺失时不拦 |
-| `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理 |
+| `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理、**分页 / 按结果与动作筛选 / 统计（接受但失败不算成功）/ 读页不结算** |
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
 | `helper-smoke.mjs` | 重启 helper 六种场景（正常退出、顽固进程、更新失败、**恢复上次视图**、**相对入口路径**、**篡改的更新目标被跳过**）、**重启进度页与就绪跳转**、**计划文件读后即删**、损坏计划的失败日志 |
 | `progress-page-unit.mjs` | 进度页与本地服务：页面 200 / HTML、状态阶段与 readyUrl、日志路径、未知路径 404、关闭后端口释放 |
 | `host-smoke.mjs` | HTTP 门禁：方法、body 上限（413 且不销毁连接）、畸形 JSON、401/403、未知端点、宿主与插件两条更新检查的失败路径、**升级前的插件兼容探测**、**status 的资源与日志目录字段**、**诊断信息端点** |
 | `browser-unit.mjs` | 浏览器启动命令：Windows 不经过 cmd.exe、URL 中的 `&` 与 token 完整保留；macOS / Linux 分支 |
-| `settings-unit.mjs` | 三平台自启动文件的生成与拒绝（`.cmd` / `.plist` / `.desktop`）、`set-autostart` 端点、设置页十项（四项偏好 + 日志目录 + 诊断复制 + 日志文件 + 通道 + 锁定 + 回滚）的读写与失败提示、**通道切换与锁定版本（含非法版本号不发请求）**、**回滚两段式确认**、**日志查看器列表 / 正文 / 返回**、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**启动时是否打开浏览器的子开关（命令里 `--no-open` 的增删）**、**图标只画 glyph、主题插件主色接管**、**Star 外链、版本胶囊常显与点它自检**、**打开日志目录**、**诊断信息复制到剪贴板** |
+| `settings-unit.mjs` | 三平台自启动文件的生成与拒绝（`.cmd` / `.plist` / `.desktop`）、`set-autostart` 端点、设置页十项（四项偏好 + 日志目录 + 诊断复制 + 日志文件 + 通道 + 锁定 + 回滚）的读写与失败提示、**通道切换与锁定版本（含非法版本号不发请求）**、**回滚两段式确认**、**日志查看器列表 / 正文 / 返回**、**自检报告（九项 / 汇总 / 重查 / 宿主不支持时的提示）**、**重启历史列表（过滤 / 统计 / 复制 JSON / 空历史）**、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**启动时是否打开浏览器的子开关（命令里 `--no-open` 的增删）**、**图标只画 glyph、主题插件主色接管**、**Star 外链、版本胶囊常显与点它自检**、**打开日志目录**、**诊断信息复制到剪贴板** |
 | `darwin-autostart.mjs` | macOS LaunchAgent 全流程：路径、XML 转义、`--no-open` 往返、单一文件、删除；真机上额外跑 `plutil -lint` |
 | `plugin-compat-unit.mjs` | 已安装插件 DSH 兼容探测：semver 范围（含 `^` / `~` / `||` / 连字符 / 预发布）、`engines.dsh` 与 `peerDependencies` 优先级、缺失清单跳过、错误路径 |
 | `logs-unit.mjs` | 日志列表与读取：两类来源、按 mtime 倒序、id 解析、路径穿越拒绝、128 KB 截断与半行丢弃、缺失文件错误码 |
 | `prefs-unit.mjs` | `settings.json`：默认值、坏文件回落、通道校验、pin 校验与清除、原子写与并发写、错误码 |
+| `self-check-unit.mjs` | 九项探测逐项：版本过旧 / 无法解析、目录可写（探针清理干净）、日志计数、端口与访问地址、JSON 缺失与损坏、磁盘余量、汇总自洽、不留临时文件 |
 | `version-unit.mjs` | semver 解析与预发布版本比较 |
 | `e2e-live.mjs` | 真实宿主：登录、状态、检查更新、并发重启互斥、真实重启换 PID |
 

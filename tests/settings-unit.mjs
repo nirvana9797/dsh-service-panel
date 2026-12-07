@@ -783,6 +783,22 @@ const hostState = {
 	logs: [
 		{ id: "harness:startup-1.log", source: "harness", name: "startup-1.log", kind: "startup", bytes: 2048, modifiedAt: "2026-12-07T09:00:00.000Z" },
 		{ id: "restart:restart-2.log", source: "restart", name: "restart-2.log", kind: "restart", bytes: 300, modifiedAt: "2026-12-07T08:00:00.000Z" }
+	],
+	checks: [
+		{ id: "node", status: "pass", detail: "26.13.1" },
+		{ id: "node-binary", status: "pass", detail: "C:/Program Files/nodejs/node.exe" },
+		{ id: "helper", status: "pass", detail: "C:/dsh/node_modules/dsh-service-panel/lib/relaunch-helper.mjs" },
+		{ id: "state-dir", status: "pass", detail: "C:/Users/test/.dsh/state" },
+		{ id: "logs-dir", status: "warn", detail: "C:/Users/test/.dsh/logs", count: 3 },
+		{ id: "port", status: "pass", detail: "18082", origin: "http://127.0.0.1:18082" },
+		{ id: "history", status: "pass", count: 2 },
+		{ id: "prefs", status: "pass", detail: "C:/Users/test/.dsh/state/settings.json" },
+		{ id: "disk", status: "pass", bytes: 5368709120 }
+	],
+	failSelfCheck: null,
+	history: [
+		{ id: "h2", at: "2026-12-07T09:00:00.000Z", action: "restart", trigger: "manual", ok: true, outcome: "relaunched", durationMs: 2000, port: 18082, version: "0.4.4", update: "0.4.4", fromVersion: "0.4.3" },
+		{ id: "h1", at: "2026-12-06T09:00:00.000Z", action: "restart", trigger: "watchdog", ok: true, outcome: "failed", errorCode: "relaunch-failed", durationMs: 4000, port: 18082, version: "0.4.3" }
 	]
 };
 // The base stub records into rpcCalls; the calls answered here are recorded
@@ -801,6 +817,39 @@ const hostFetch = async function (url, init) {
 		return reply(body, { ok: true, action: "rollback", restart: { dueAt: "2026-12-07T09:00:05.000Z" } });
 	}
 	if (body.method === "list-logs") return reply(body, { ok: true, logs: hostState.logs });
+	if (body.method === "self-check") {
+		if (hostState.failSelfCheck !== null) return reply(body, { ok: false, error: { code: "unknown-method", message: hostState.failSelfCheck } });
+		const summary = { pass: 0, warn: 0, fail: 0 };
+		for (const item of hostState.checks) summary[item.status] += 1;
+		return reply(body, { ok: true, action: "self-check", checkedAt: "2026-12-07T09:10:00.000Z", summary, checks: hostState.checks });
+	}
+	if (body.method === "list-history") {
+		const outcome = body.payload && typeof body.payload.outcome === "string" ? body.payload.outcome : "all";
+		const isOk = (item) => item.outcome === "relaunched" || item.outcome === "stopped";
+		const entries = outcome === "all" ? hostState.history : hostState.history.filter((item) => (outcome === "ok" ? isOk(item) : item.outcome === outcome));
+		const durations = entries.map((item) => item.durationMs).filter((value) => typeof value === "number");
+		const averageMs = durations.length === 0 ? null : Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length);
+		return reply(body, {
+			ok: true,
+			action: "list-history",
+			total: entries.length,
+			allTotal: hostState.history.length,
+			offset: 0,
+			limit: 50,
+			hasMore: false,
+			stats: {
+				total: entries.length,
+				ok: entries.filter(isOk).length,
+				failed: entries.filter((item) => item.outcome === "failed").length,
+				cancelled: 0,
+				unknown: 0,
+				pending: 0,
+				averageMs,
+				lastAt: entries.length === 0 ? null : entries[0].at
+			},
+			entries
+		});
+	}
 	if (body.method === "read-log") {
 		const wanted = body.payload && body.payload.id ? body.payload.id : "restart:restart-2.log";
 		const meta = hostState.logs.filter((item) => item.id === wanted)[0] || hostState.logs[1];
@@ -816,6 +865,7 @@ const hostFetch = async function (url, init) {
 
 store.clear();
 let hostSettings = null;
+let hostPanel = null;
 new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid-4" }, hostFetch);
 const apiHost = entry.factory((name) => {
 	if (name === "react") return react;
@@ -828,6 +878,7 @@ apiHost.apply({
 		},
 		register(options, component) {
 			if (options.name === "settings.section") hostSettings = component;
+			else hostPanel = component;
 			return () => {};
 		}
 	}
@@ -923,6 +974,110 @@ backButton.props.onClick();
 await settle();
 viewer = renderComponent(viewerElement.type, viewerElement.props);
 check("going back shows the list again", byClass(viewer, "dsc-log-item").length === 2, byClass(viewer, "dsc-log-item").length);
+
+// --- the self check ---------------------------------------------------------
+const settingsCheckButton = findAll(hostPage, (item) => item.type === "button" && textOf(item) === "运行自检")[0];
+check("the diagnostics row offers a self check", settingsCheckButton !== undefined, textOf(hostPage));
+settingsCheckButton.props.onClick();
+hostPage = render(hostSettings);
+const checkElement = findAll(hostPage, (item) => typeof item.type === "function" && item.type.name === "SelfCheck")[0];
+check("the self check is mounted by the row", checkElement !== undefined, "SelfCheck");
+let report = renderComponent(checkElement.type, checkElement.props);
+await settle();
+report = renderComponent(checkElement.type, checkElement.props);
+check("the self check asks the host", hostCalls.some((item) => item.method === "self-check"), JSON.stringify(hostCalls.map((call) => call.method)));
+check("every probe is listed", byClass(report, "dsc-check").length === 9, byClass(report, "dsc-check").length);
+check("a probe names itself", textOf(report).includes("Node 版本") && textOf(report).includes("监听端口") && textOf(report).includes("磁盘空间"), textOf(report));
+check("a probe shows its value", textOf(report).includes("26.13.1") && textOf(report).includes("剩余 5 GB"), textOf(report));
+check("a long path is shown by name", textOf(report).includes("relaunch-helper.mjs"), textOf(report));
+check("a counted probe counts", textOf(report).includes("3 个文件") && textOf(report).includes("2 条记录"), textOf(report));
+check("the summary counts a warning", textOf(report).includes("0 项异常、1 项注意"), textOf(report));
+check("a healthy probe is labelled", byClass(report, "dsc-check-dot")[0].props["aria-label"] === "正常", JSON.stringify(byClass(report, "dsc-check-dot")[0].props));
+check("a warning probe is labelled", byClass(report, "dsc-check-dot")[4].props["aria-label"] === "注意", JSON.stringify(byClass(report, "dsc-check-dot")[4].props));
+
+hostState.checks[0] = { id: "node", status: "fail", detail: "18.0.0", error: "too-old", minimum: "20" };
+const againButton = buttonWithText(report, "重新检查");
+check("the report offers a re-check", againButton !== null, textOf(report));
+againButton.props.onClick();
+await settle();
+report = renderComponent(checkElement.type, checkElement.props);
+check("a re-check asks the host again", hostCalls.filter((item) => item.method === "self-check").length === 2, hostCalls.filter((item) => item.method === "self-check").length);
+check("a failure is counted", textOf(report).includes("1 项异常、1 项注意"), textOf(report));
+check("a failure explains itself", textOf(report).includes("低于要求的 v20"), textOf(report));
+
+// A panel newer than its host must say so instead of showing an empty report.
+hostState.failSelfCheck = "unknown method: self-check";
+buttonWithText(report, "重新检查").props.onClick();
+await settle();
+report = renderComponent(checkElement.type, checkElement.props);
+check("an unsupported probe is reported", textOf(report).includes("自检失败：unknown method: self-check"), textOf(report));
+hostState.failSelfCheck = null;
+
+// --- the panel: self check and history --------------------------------------
+render(hostPanel);
+await settle();
+let panelView = render(hostPanel);
+check("the panel starts as a corner button", byClass(panelView, "dsc-icon").length === 1, textOf(panelView));
+byClass(panelView, "dsc-icon")[0].props.onClick();
+panelView = render(hostPanel);
+check("the open panel is a narrow card", panelView.children[0].props["data-wide"] === "false", panelView.children[0].props["data-wide"]);
+const panelCheckButton = findAll(panelView, (item) => item.type === "button" && textOf(item) === "运行自检")[0];
+check("the panel offers a self check", panelCheckButton !== undefined, textOf(panelView));
+panelCheckButton.props.onClick();
+panelView = render(hostPanel);
+check("a wide card opens for the self check", panelView.children[0].props["data-wide"] === "true", panelView.children[0].props["data-wide"]);
+check("the panel mounts the self check", findAll(panelView, (item) => typeof item.type === "function" && item.type.name === "SelfCheck").length === 1, "SelfCheck");
+
+const panelHistoryButton = findAll(panelView, (item) => item.type === "button" && textOf(item) === "查看历史")[0];
+check("the panel offers the history", panelHistoryButton !== undefined, textOf(panelView));
+panelHistoryButton.props.onClick();
+panelView = render(hostPanel);
+check("one viewer at a time", findAll(panelView, (item) => typeof item.type === "function" && item.type.name === "SelfCheck").length === 0, "SelfCheck");
+const historyElement = findAll(panelView, (item) => typeof item.type === "function" && item.type.name === "HistoryView")[0];
+check("the panel mounts the history", historyElement !== undefined, "HistoryView");
+let hist = renderComponent(historyElement.type, historyElement.props);
+await settle();
+hist = renderComponent(historyElement.type, historyElement.props);
+check("the history lists both restarts", byClass(hist, "dsc-hist").length === 2, byClass(hist, "dsc-hist").length);
+check("the newest restart is first", byClass(hist, "dsc-hist")[0].props.key === "h2", byClass(hist, "dsc-hist")[0].props.key);
+check("the history summarises the page", textOf(hist).includes("共 2 次 · 失败 1 · 平均 3 秒"), textOf(hist));
+check("the history names outcomes", textOf(hist).includes("成功") && textOf(hist).includes("失败"), textOf(hist));
+check("the history shows the version change", textOf(hist).includes("0.4.3 → 0.4.4"), textOf(hist));
+check("the history names the trigger", textOf(hist).includes("手动") && textOf(hist).includes("看门狗"), textOf(hist));
+
+const failedChip = byClass(hist, "dsc-chip").filter((chip) => textOf(chip) === "失败")[0];
+check("the filters cover the outcomes", byClass(hist, "dsc-chip").length === 4, byClass(hist, "dsc-chip").map(textOf).join(","));
+failedChip.props.onClick();
+await settle();
+hist = renderComponent(historyElement.type, historyElement.props);
+check("a filter asks the host", hostCalls.some((item) => item.method === "list-history" && item.payload.outcome === "failed"), JSON.stringify(hostCalls.filter((call) => call.method === "list-history")));
+check("a filter narrows the list", byClass(hist, "dsc-hist").length === 1, byClass(hist, "dsc-hist").length);
+check("the chosen filter is marked", byClass(hist, "dsc-chip").filter((chip) => chip.props["data-active"] === "true").map(textOf).join(",") === "失败", byClass(hist, "dsc-chip").map((chip) => textOf(chip) + "=" + chip.props["data-active"]).join(","));
+check("a narrow page says so", textOf(hist).includes("共 1 次 · 失败 1 · 平均 4 秒"), textOf(hist));
+
+copiedText = "";
+buttonWithText(hist, "复制 JSON").props.onClick();
+await settle();
+const exported = JSON.parse(copiedText);
+check("the export is json", Array.isArray(exported.entries) && exported.entries.length === 1, copiedText.slice(0, 60));
+check("the export is timestamped", Number.isFinite(Date.parse(exported.exportedAt)), exported.exportedAt);
+check("the export keeps the failure", exported.entries[0].outcome === "failed" && exported.entries[0].errorCode === "relaunch-failed", JSON.stringify(exported.entries[0]));
+hist = renderComponent(historyElement.type, historyElement.props);
+check("a copy is confirmed", textOf(hist).includes("已复制 1 条记录"), textOf(hist));
+
+// An empty history is a normal state, not an error.
+hostState.history = [];
+const allChip = byClass(hist, "dsc-chip").filter((chip) => textOf(chip) === "全部")[0];
+allChip.props.onClick();
+await settle();
+hist = renderComponent(historyElement.type, historyElement.props);
+check("an empty history says so", textOf(hist).includes("还没有重启记录"), textOf(hist));
+check("an empty history has no average", textOf(hist).includes("共 0 次") && textOf(hist).includes("平均") === false, textOf(hist));
+check("an empty history lists nothing", byClass(hist, "dsc-hist").length === 0, byClass(hist, "dsc-hist").length);
+
+historyElement.props.onClose();
+panelView = render(hostPanel);
+check("closing the history narrows the card", panelView.children[0].props["data-wide"] === "false", panelView.children[0].props["data-wide"]);
 
 rmSync(root, { recursive: true, force: true });
 

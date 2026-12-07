@@ -19,7 +19,7 @@ process.env.XDG_STATE_HOME = root;
 process.env.HOME = root;
 process.env.USERPROFILE = root;
 
-const { diagnose, patchEntry, pruneRestartFiles, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
+const { HISTORY_MAX_PAGE, HISTORY_PAGE_SIZE, diagnose, patchEntry, pruneRestartFiles, queryHistory, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
 	await import("../lib/history.js");
 
 const failures = [];
@@ -262,6 +262,79 @@ const pruned = pruneRestartFiles(statePath, 7 * 24 * 60 * 60 * 1000);
 check("old restart plans are pruned", pruned === 2, pruned);
 check("a recent restart plan is kept", existsSync(newPlan), newPlan);
 check("the history file is never pruned", existsSync(keepFile), keepFile);
+
+// --- the browsable page: filters, paging and stats --------------------------
+reset();
+const pageEntries = [
+	{ id: "e1", at: new Date(Date.now() - 6000).toISOString(), action: "restart", trigger: "manual", ok: true, outcome: "relaunched", durationMs: 1000 },
+	{ id: "e2", at: new Date(Date.now() - 5000).toISOString(), action: "restart", trigger: "watchdog", ok: true, outcome: "failed", detail: "relaunch-failed", durationMs: 3000 },
+	{ id: "e3", at: new Date(Date.now() - 4000).toISOString(), action: "stop", trigger: "manual", ok: true, outcome: "stopped", durationMs: 500 },
+	{ id: "e4", at: new Date(Date.now() - 3000).toISOString(), action: "restart", trigger: "manual", ok: true, outcome: "cancelled" },
+	{ id: "e5", at: new Date(Date.now() - 2000).toISOString(), action: "restart", trigger: "manual", ok: true, outcome: "unknown" },
+	{ id: "e6", at: new Date(Date.now() - 1000).toISOString(), action: "stop", trigger: "manual", ok: true, outcome: null }
+];
+writeFileSync(join(root, "dsh-service-panel", "history.json"), JSON.stringify({ version: 1, entries: pageEntries }), "utf8");
+
+const page = queryHistory({});
+check("a page defaults to twenty", page.limit === HISTORY_PAGE_SIZE && page.limit === 20, page.limit);
+check("a page holds every entry when they fit", page.entries.length === 6, page.entries.length);
+check("a page is newest first", page.entries.map((entry) => entry.id).join(",") === "e6,e5,e4,e3,e2,e1", page.entries.map((entry) => entry.id));
+check("a page reports the filtered total", page.total === 6, page.total);
+check("a page reports the unfiltered total", page.allTotal === 6, page.allTotal);
+check("a full page has no more", page.hasMore === false, page.hasMore);
+check("the page starts at the first entry", page.offset === 0, page.offset);
+
+check("the stats count successes by outcome", page.stats.ok === 2, page.stats);
+check("an accepted but failed restart is not a success", page.stats.failed === 1, page.stats);
+check("the stats count cancellations", page.stats.cancelled === 1, page.stats);
+check("the stats count unknown results", page.stats.unknown === 1, page.stats);
+check("the stats count pending entries", page.stats.pending === 1, page.stats);
+check("the average duration is rounded", page.stats.averageMs === 1500, page.stats.averageMs);
+check("the stats name the newest entry", page.stats.lastAt === pageEntries[5].at, page.stats.lastAt);
+
+const okPage = queryHistory({ outcome: "ok" });
+check("the ok filter keeps successes", okPage.entries.map((entry) => entry.id).join(",") === "e3,e1", okPage.entries.map((entry) => entry.id));
+check("the ok filter narrows the total", okPage.total === 2 && okPage.allTotal === 6, okPage);
+check("the ok filter narrows the stats", okPage.stats.failed === 0 && okPage.stats.ok === 2, okPage.stats);
+check("the failed filter keeps failures", queryHistory({ outcome: "failed" }).entries.map((entry) => entry.id).join(",") === "e2", queryHistory({ outcome: "failed" }).entries);
+check("the failed filter averages only its page", queryHistory({ outcome: "failed" }).stats.averageMs === 3000, queryHistory({ outcome: "failed" }).stats);
+check("the cancelled filter keeps cancellations", queryHistory({ outcome: "cancelled" }).entries.map((entry) => entry.id).join(",") === "e4", queryHistory({ outcome: "cancelled" }).entries);
+check("the unknown filter keeps unknown results", queryHistory({ outcome: "unknown" }).entries.map((entry) => entry.id).join(",") === "e5", queryHistory({ outcome: "unknown" }).entries);
+check("the pending filter keeps open entries", queryHistory({ outcome: "pending" }).entries.map((entry) => entry.id).join(",") === "e6", queryHistory({ outcome: "pending" }).entries);
+check("an unknown filter is ignored", queryHistory({ outcome: "nightly" }).total === 6, queryHistory({ outcome: "nightly" }).total);
+check("the action filter keeps stops", queryHistory({ action: "stop" }).entries.map((entry) => entry.id).join(",") === "e6,e3", queryHistory({ action: "stop" }).entries);
+check("an unknown action is ignored", queryHistory({ action: "install" }).total === 6, queryHistory({ action: "install" }).total);
+check("filters combine", queryHistory({ action: "restart", outcome: "failed" }).entries.map((entry) => entry.id).join(",") === "e2", queryHistory({ action: "restart", outcome: "failed" }).entries);
+
+const firstPage = queryHistory({ limit: 2 });
+check("a page honours its size", firstPage.entries.map((entry) => entry.id).join(",") === "e6,e5", firstPage.entries.map((entry) => entry.id));
+check("a short page reports more", firstPage.hasMore === true, firstPage.hasMore);
+const lastPage = queryHistory({ limit: 2, offset: 4 });
+check("an offset walks the list", lastPage.entries.map((entry) => entry.id).join(",") === "e2,e1", lastPage.entries.map((entry) => entry.id));
+check("the last page reports no more", lastPage.hasMore === false, lastPage.hasMore);
+check("an offset keeps the filtered total", lastPage.total === 6, lastPage.total);
+const pastEnd = queryHistory({ limit: 2, offset: 99 });
+check("an offset past the end is empty", pastEnd.entries.length === 0 && pastEnd.hasMore === false, pastEnd);
+
+check("a zero limit falls back to the page size", queryHistory({ limit: 0 }).limit === 20, queryHistory({ limit: 0 }).limit);
+check("a limit is capped", queryHistory({ limit: 500 }).limit === HISTORY_MAX_PAGE, queryHistory({ limit: 500 }).limit);
+check("a junk limit falls back", queryHistory({ limit: "abc" }).limit === 20, queryHistory({ limit: "abc" }).limit);
+check("a negative offset starts at the first entry", queryHistory({ offset: -5 }).offset === 0, queryHistory({ offset: -5 }).offset);
+check("no options is the same as an empty page request", queryHistory().total === 6 && queryHistory(null).limit === 20, queryHistory().total);
+
+reset();
+const emptyPage = queryHistory({});
+check("an empty history pages as empty", emptyPage.total === 0 && emptyPage.entries.length === 0 && emptyPage.allTotal === 0, emptyPage);
+check("an empty history has no average", emptyPage.stats.averageMs === null, emptyPage.stats);
+check("an empty history names no last entry", emptyPage.stats.lastAt === null, emptyPage.stats);
+
+// Reading a page must not settle anything: a live restart stays open.
+reset();
+const pageLog = writeLog("page.log", ["helper started for pid 1 on port 18082", "relaunched pid 2", "helper finished"]);
+recordEntry({ id: "open1", at: new Date().toISOString(), action: "restart", ok: true, log: pageLog, helperPid: process.pid });
+const stillOpen = queryHistory({ outcome: "pending" });
+check("a page shows a live restart as pending", stillOpen.entries.length === 1 && stillOpen.entries[0].id === "open1", stillOpen.entries);
+check("a page never settles its own entries", readHistory().entries[0].outcome === undefined, readHistory().entries[0]);
 
 rmSync(root, { recursive: true, force: true });
 
