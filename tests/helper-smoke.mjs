@@ -82,7 +82,7 @@ console.log("dsh web: http://127.0.0.1:" + process.argv[3] + "/?token=test-token
 console.log("dsh web: opening the default browser; pass --no-open to disable");
 `;
 
-async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relativeEntry }) {
+async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relativeEntry, expectUpdateSkipped }) {
 	const dir = mkdtempSync(join(tmpdir(), "dsc-helper-"));
 	const port = await freePort();
 	const logPath = join(dir, "helper.log");
@@ -171,8 +171,13 @@ async function scenario(label, { mode, update, exitTimeoutMs, returnTo, relative
 		check(label + ": stubborn process was force-stopped", log.includes("force-stopped") || log.includes("forcing termination"), log);
 	}
 	if (update) {
-		check(label + ": update was attempted", log.includes("installing "), log);
-		check(label + ": a failed update is reported, not fatal", log.includes("update failed"), log);
+		if (expectUpdateSkipped) {
+			check(label + ": an invalid update target is skipped", log.includes("update skipped"), log);
+			check(label + ": nothing was installed for an invalid target", !log.includes("installing "), log);
+		} else {
+			check(label + ": update was attempted", log.includes("installing "), log);
+			check(label + ": a failed update is reported, not fatal", log.includes("update failed"), log);
+		}
 	}
 	if (returnTo) {
 		// The token comes from the new process; everything else from the plan.
@@ -197,6 +202,13 @@ await scenario("failed update", {
 });
 await scenario("restored view", { mode: "exit", exitTimeoutMs: 6000, returnTo: "/settings?tab=2#top" });
 await scenario("relative entry", { mode: "exit", exitTimeoutMs: 6000, relativeEntry: true });
+// A tampered plan must never reach the shell: an invalid package is skipped.
+await scenario("invalid update target", {
+	mode: "exit",
+	update: { package: "foo & calc", version: "1.0.0", distTag: "latest" },
+	exitTimeoutMs: 6000,
+	expectUpdateSkipped: true,
+});
 
 // A damaged plan must leave a diagnosable failure instead of a silent crash.
 const brokenDir = mkdtempSync(join(tmpdir(), "dsc-helper-broken-"));
@@ -244,4 +256,4 @@ if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);
 }
-console.log("helper smoke: OK (5 scenarios)");
+console.log("helper smoke: OK (6 scenarios)");

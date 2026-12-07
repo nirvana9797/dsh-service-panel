@@ -25,6 +25,7 @@ try {
 	check("the page shows the restart title", html.includes("正在重启服务"), html.slice(0, 160));
 	check("the page polls its own state", html.includes('fetch("state"'), html.slice(-400));
 	check("the page renders the helper log path from state", html.includes("t.log.replace"));
+	check("the page localises the document language", html.includes("document.documentElement.lang"), html.slice(-400));
 	check("loading the page counts a client", page.clientCount() === 1, page.clientCount());
 	check("the first-client promise resolves", await Promise.race([page.firstClient.then(() => true), timeout(1000)]) === true);
 

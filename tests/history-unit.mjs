@@ -6,7 +6,7 @@
  * a finished helper, an aborted helper with each stable code, a crashed helper,
  * a missing log, a failed update, and a stuck old process.
  */
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -60,6 +60,7 @@ const logOk = writeLog("ok.log", ["helper started for pid 1 on port 18082", "rel
 const okEntry = recordEntry({ id: "r1", at: new Date(Date.now() - 5000).toISOString(), action: "restart", trigger: "manual", ok: true, log: logOk });
 check("recorded entry is stored", readHistory().entries.length === 1, readHistory());
 check("recordEntry returns the entry", okEntry.id === "r1", okEntry);
+check("the atomic write leaves no temp file behind", readdirSync(stateDir()).every((name) => !name.endsWith(".tmp")), readdirSync(stateDir()));
 
 let summary = bootSummary();
 check("finished helper settles as relaunched", summary.lastRestart.outcome === "relaunched", summary.lastRestart);

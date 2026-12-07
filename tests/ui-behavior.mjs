@@ -463,6 +463,7 @@ check("a scheduled stop is shown as a row", textOf(card).includes("定时关闭"
 const cancelScheduled = findByText(card, "取消定时关闭");
 check("a scheduled stop can be cancelled", cancelScheduled !== null, textOf(card));
 cancelScheduled.props.onClick();
+check("cancelling shows a cancelling message, not a stopping one", textOf(render()).includes("正在取消定时关闭"), textOf(render()));
 await settle();
 check("cancelling asks the host", rpcCalls.some((call) => call.method === "cancel-stop"), JSON.stringify(rpcCalls.map((c) => c.method)));
 

@@ -151,7 +151,11 @@ check("status always reports autostart", beforeStatus.ok === true && beforeStatu
 check("status autostart starts off", beforeStatus.status.autostart.enabled === false, JSON.stringify(beforeStatus.status.autostart));
 
 const enabled = await call("set-autostart", { enabled: true });
-check("the host turns autostart on", enabled.ok === true && enabled.action === "set-autostart", JSON.stringify(enabled));
+if (windows) {
+	check("the host turns autostart on", enabled.ok === true && enabled.action === "set-autostart", JSON.stringify(enabled));
+} else {
+	check("a non-Windows host refuses autostart", enabled.ok === false && enabled.error.code === "autostart-failed", JSON.stringify(enabled));
+}
 if (windows) {
 	check("the host writes the shortcut", enabled.ok === true && enabled.autostart.enabled === true, JSON.stringify(enabled));
 	check("the host reports the shortcut path", typeof enabled.autostart.path === "string" && enabled.autostart.path.includes("dsh-service-panel.cmd"), JSON.stringify(enabled.autostart));
@@ -168,7 +172,11 @@ if (windows) {
 }
 
 const disabled = await call("set-autostart", { enabled: false });
-check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
+if (windows) {
+	check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
+} else {
+	check("a non-Windows host refuses disabling autostart", disabled.ok === false && disabled.error.code === "autostart-failed", JSON.stringify(disabled));
+}
 if (windows) check("the host deletes the shortcut", existsSync(autostartPath()) === false, autostartPath());
 
 // --- the settings page ------------------------------------------------------
