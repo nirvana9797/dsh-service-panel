@@ -73,7 +73,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 ### 设置页
 
-宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.10.2`），点它才去 npm 查；查到有新版就地变成 `v0.10.2 → v0.11.0` 并高亮。往下是四项偏好设置（登录自启动里还可再选启动时是否打开浏览器）、一个日志目录入口和一项诊断工具，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
+宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.11.0`），点它才去 npm 查；查到有新版就地变成 `v0.11.0 → v0.12.0` 并高亮。往下是四项偏好设置（登录自启动里还可再选启动时是否打开浏览器）、一个日志目录入口和一项诊断工具，底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
 
 | 设置 | 存在哪 | 说明 |
 | --- | --- | --- |
@@ -161,8 +161,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.10.2`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.10.2 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.11.0`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.11.0 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
