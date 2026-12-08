@@ -42,7 +42,7 @@ class FakeChild extends EventEmitter {
  * behaviour: "spawn" (starts, never exits), "exit" (starts and exits 0 with no
  * output), "raised" (reports the window was raised), "unraised" (reports it was
  * found but would not come forward), "error" (fails to start), "never" (no
- * event at all).
+ * event at all), "opened" (confirms the folder opened, then never exits).
  */
 function fakeSpawn(behaviours) {
 	const calls = [];
@@ -68,6 +68,11 @@ function fakeSpawn(behaviours) {
 				child.emit("spawn");
 				child.stdout.emit("data", "VERDICT raised=" + (plan === "raised" ? "True" : "False") + " found=3 front=logs - 文件资源管理器\n");
 				child.emit("exit", 0);
+			});
+		} else if (plan === "opened") {
+			queueMicrotask(function () {
+				child.emit("spawn");
+				child.stdout.emit("data", "OPENED\n");
 			});
 		} else if (plan === "spawn") {
 			queueMicrotask(function () {
@@ -133,6 +138,8 @@ check("an empty target yields an empty name", folderName("") === "", JSON.string
 	check("script snapshots the windows first", script.includes("$before = @{}") && script.includes("$before[[string]$window] = $true"));
 	check("script opens the folder itself", script.includes("Start-Process -FilePath 'explorer.exe'"));
 	check("script quotes the path for explorer", script.includes("-ArgumentList ('\"' + $targetPath + '\"')"));
+	check("script confirms the folder opened", script.includes("Write-Output 'OPENED'"));
+	check("the open confirmation follows Start-Process", script.indexOf("Start-Process") < script.indexOf("Write-Output 'OPENED'"));
 	check("script looks for the new window", script.includes("$fresh = @(@([DshReveal]::Windows())") && script.includes("-not $before.ContainsKey"));
 	check("script falls back to the title", script.includes("[DshReveal]::ByTitle($targetName)"));
 	check("script marks a reused window", script.includes("$found = -2"));
@@ -200,6 +207,7 @@ if (process.platform === "win32") {
 	const fake = fakeSpawn({ "powershell.exe": "exit" });
 	const result = await reveal("C:\\logs", { platform: "win32", spawn: fake.spawnFn, activateTimeoutMs: 500 });
 	check("a silent helper is not a raise", result.ok === true && result.raised === false && result.reported === false && result.timedOut === false, JSON.stringify(result));
+	check("a silent helper falls back to a direct open", fake.calls.length === 2 && fake.calls[1].command === "explorer.exe", JSON.stringify(fake.calls.map((c) => c.command)));
 }
 
 // --- a helper that cannot start still opens the folder -----------------------
@@ -225,6 +233,18 @@ if (process.platform === "win32") {
 	check("a stuck helper does not hang the request", elapsed < 1500, String(elapsed));
 	check("a stuck helper is reported", result.ok === true && result.timedOut === true && result.raised === false, JSON.stringify(result));
 	check("a stuck helper is killed", fake.calls[0].child.killed === true);
+	// A helper killed before Start-Process (slow Add-Type compilation) never
+	// opened anything: the fallback must still open the folder.
+	check("a timeout before the open still opens the folder", fake.calls.length === 2 && fake.calls[1].command === "explorer.exe" && fake.calls[1].args[0] === "C:\\logs", JSON.stringify(fake.calls.map((c) => c.command)));
+}
+
+// --- a timeout after the open must not open a second window ------------------
+{
+	const fake = fakeSpawn({ "powershell.exe": "opened" });
+	const result = await reveal("C:\\logs", { platform: "win32", spawn: fake.spawnFn, activateTimeoutMs: 60 });
+	check("a confirmed open survives a timeout", result.ok === true && result.timedOut === true && result.raised === false && result.reported === false, JSON.stringify(result));
+	check("no second window is opened", fake.calls.length === 1, JSON.stringify(fake.calls.map((c) => c.command)));
+	check("the slow helper is still killed", fake.calls[0].child.killed === true);
 }
 
 // --- other platforms ---------------------------------------------------------

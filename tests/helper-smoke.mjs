@@ -181,16 +181,23 @@ async function scenario(label, { mode, update, rollback, exitTimeoutMs, returnTo
 		}
 	}
 
-	check(label + ": helper exited cleanly", code === 0, code);
+	// A restart whose service never came up is a failure: the helper must say so
+	// with the same bracketed marker every other abort uses, and exit non-zero.
+	const expectReady = expectRollback === undefined || expectRollback === "ok";
+	check(label + ": helper exited cleanly", expectReady ? code === 0 : code !== 0 && code !== "timeout", code);
 	check(label + ": helper logged its start", log.includes("helper started for pid " + victim.pid), log.slice(0, 300));
 	check(label + ": helper saw the old process go away", /is gone after|force-stopped/.test(log), log);
 	check(label + ": helper relaunched the command line", log.includes("relaunched pid "), log);
-	check(label + ": helper finished", log.includes("helper finished"), log);
+	if (expectReady) {
+		check(label + ": helper finished", log.includes("helper finished"), log);
+	} else {
+		check(label + ": a failed restart is not a finish", !log.includes("helper finished"), log);
+		check(label + ": a failed restart leaves a failure marker", log.includes("aborted: [relaunch-failed]"), log);
+	}
 	check(label + ": a progress page listened", log.includes("progress page listening at http://127.0.0.1:"), log.slice(0, 500));
 	const helperStartedAt = logTime(log, "helper started");
 	const progressListeningAt = logTime(log, "progress page listening");
 	check(label + ": the progress page is up within two seconds", helperStartedAt !== null && progressListeningAt !== null && progressListeningAt - helperStartedAt <= 2000, { helperStartedAt, progressListeningAt });
-	const expectReady = expectRollback === undefined || expectRollback === "ok";
 	if (expectReady) {
 		check(label + ": the progress page reached ready", log.includes("progress ready at "), log.slice(-500));
 	}

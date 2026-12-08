@@ -238,6 +238,14 @@ recordEntry({ id: "p7", at: new Date().toISOString(), action: "restart", ok: tru
 summary = bootSummary();
 check("a dead helper lets the log settle", summary.lastRestart.outcome === "unknown" && summary.lastRestart.detail === "log-incomplete", summary.lastRestart);
 
+// A pid can be reused long after the helper died: an ancient entry must settle
+// from its log instead of staying pending on the strength of an unrelated pid.
+reset();
+const logStale = writeLog("stale.log", ["helper started for pid 1 on port 18082"]);
+recordEntry({ id: "p8", at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(), action: "restart", ok: true, log: logStale, helperPid: process.pid });
+summary = bootSummary();
+check("an ancient entry settles even when its pid was reused", summary.lastRestart.outcome === "unknown" && summary.lastRestart.detail === "log-incomplete", summary.lastRestart);
+
 // --- a fired scheduled stop settles as stopped ------------------------------
 reset();
 recordEntry({ id: "p3", at: new Date(Date.now() - 5000).toISOString(), action: "stop", ok: true, mode: "delay", dueAt: new Date().toISOString(), firedAt: new Date().toISOString() });
