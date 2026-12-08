@@ -1,6 +1,6 @@
 {
   "name": "dsh-service-panel",
-  "version": "0.15.2",
+  "version": "0.15.3",
   "description": "One-click restart with a live progress page, stop, diagnostics, log folder and update check for the DeepSeek Harness Web service, with autostart that can skip the browser at login.",
   "license": "MIT",
   "type": "module",

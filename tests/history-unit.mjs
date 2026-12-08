@@ -297,7 +297,8 @@ check("an accepted but failed restart is not a success", page.stats.failed === 1
 check("the stats count cancellations", page.stats.cancelled === 1, page.stats);
 check("the stats count unknown results", page.stats.unknown === 1, page.stats);
 check("the stats count pending entries", page.stats.pending === 1, page.stats);
-check("the average duration is rounded", page.stats.averageMs === 1500, page.stats.averageMs);
+check("the average covers restarts only", page.stats.averageMs === 2000, page.stats.averageMs);
+check("a stop's idle hours stay out of the average", page.stats.averageMs !== 1500, "the 500 ms stop must not dilute it");
 check("the stats name the newest entry", page.stats.lastAt === pageEntries[5].at, page.stats.lastAt);
 
 const okPage = queryHistory({ outcome: "ok" });
