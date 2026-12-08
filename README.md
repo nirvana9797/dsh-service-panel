@@ -76,9 +76,12 @@
 | `aborted: [node-missing]` 等 | 启动路径变了 | 记录的 node / 入口已不存在 |
 | `aborted: [cwd-missing]` | 目录没了 | 记录的启动目录已不存在 |
 | `update failed` | 更新没装上 | 先手动 `npm install` 再重启 |
+| `aborted: [relaunch-failed]` | 新进程没起来 | 新版本没有就绪就退出了 |
 | 日志缺失 / 半截 | 无法判断 | 重启没留下可用日志 |
 
 连续失败会在面板上带出次数，宿主启动时也会 `logger.warn` 一条，避免"点了没反应"。
+
+助手**只有在服务真的就绪时才写 `helper finished`**：新进程一直没打印 token 的话，日志里留的是 `aborted: [relaunch-failed]` 并以非零码退出，这条重启会被结算成失败，而不是记成一次成功。另外，一条超过一天还没结算的重启记录不再继续等 `helperPid`——那个 pid 早被别的进程复用了，现在直接按日志结算，避免它永远挂在「进行中」。
 
 ### 重启历史列表
 
@@ -239,7 +242,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射；每条记录还带 `fromVersion`，回滚靠它；`queryHistory` 负责分页、按结果 / 动作筛选与统计（「成功」按结算结果算，不按请求是否被接受） |
 | 自检 | lib/self-check.js | 九项只读探测：Node 与 `execPath`、助手文件、状态目录（写探针再删）、宿主日志目录、监听端口、两份 JSON、磁盘余量；每项给 `pass` / `warn` / `fail` 加一个错误码 |
-| 打开目录 | lib/reveal.js | 用系统文件管理器打开文件夹；Windows 上由一个隐藏的 PowerShell 一起完成「开窗口 + 提前台」：先记下现有资源管理器窗口，再 `explorer.exe` 打开目标，轮询找**新出现**的那个窗口（标题匹配只作兜底，因为资源管理器有时会把标题写成上级目录），`AttachThreadInput` 解除前台锁后 `SetForegroundWindow`（失败才退回合成 ALT），最多等 6 秒——提到前台失败也绝不影响「已经打开」这个结论 |
+| 打开目录 | lib/reveal.js | 用系统文件管理器打开文件夹；Windows 上由一个隐藏的 PowerShell 一起完成「开窗口 + 提前台」：先记下现有资源管理器窗口，再 `explorer.exe` 打开目标，轮询找**新出现**的那个窗口（标题匹配只作兜底，因为资源管理器有时会把标题写成上级目录），`AttachThreadInput` 解除前台锁后 `SetForegroundWindow`（失败才退回合成 ALT），最多等 6 秒——提到前台失败也绝不影响「已经打开」这个结论。脚本在 `Start-Process` 之后立刻打一个 `OPENED` 标记：如果 PowerShell 在 `Add-Type` 编译阶段就被杀掉（首次运行较慢时可能发生），没拿到标记也没有判定时 `reveal` 会退回直接打开目录，绝不谎报成功 |
 | 定时重启计划 | lib/schedule.js | `schedule.json` 的 `HH:MM` / 星期几解析与原子读写、下一次触发时间计算；计划落盘，宿主启动时读回重新排程 |
 | 诊断包 | lib/bundle.js + lib/zip.js | 组装条目并**先打码再截断**（`?token=` / JSON 凭据 / `Bearer` / 32 位以上十六进制串），日志只取末尾 128 KB；ZIP 用 `node:zlib` 的 `deflateRawSync` 手写，无第三方依赖 |
 | 日志读取 | lib/logs.js | 列宿主启动日志与重启日志、按 id 读末尾 128 KB；只认自己给的 id，拒绝路径穿越 |
@@ -290,8 +293,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.15.0`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.15.0 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.15.1`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.15.1 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
@@ -314,7 +317,7 @@ Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额�
 | `client-smoke.mjs` | 收起/展开渲染、减号图标、点击外部收起、中英双语文案 |
 | `ui-behavior.mjs` | Esc / 触摸收起、二次确认与取消、运行时长、**内存 / CPU 两行**、离线态、**安全闸拦截与强行继续**、**延迟与等空闲关闭**、**取消定时关闭**、**失败诊断与连续失败**、**上报当前视图**、**升级前插件不兼容提醒与选择**、按钮配色、字典键位对齐 |
 | `activity-unit.mjs` | 活跃探测：running agent / running·stopping job 计入，completed 与 idle 不计，服务缺失时不拦 |
-| `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理、**分页 / 按结果与动作筛选 / 统计（接受但失败不算成功）/ 读页不结算** |
+| `history-unit.mjs` | 历史结算、每个失败码的诊断映射、连续失败计数、白名单投影、条数上限、**日志标签不被当成时间戳**、**进行中的重启/定时关闭不被提前结算**、旧计划清理、**分页 / 按结果与动作筛选 / 统计（接受但失败不算成功）/ 读页不结算**、**超过一天的未结算记录不再等被复用的 pid** |
 | `safety-gate.mjs` | 真子进程跑真插件：重启/关闭被拒、`force` 放行、延迟关闭、等空闲关闭、空闲超时**取消**而不硬杀 |
 | `helper-smoke.mjs` | 重启 helper 九种场景（正常退出、顽固进程、更新失败、**恢复上次视图**、**相对入口路径**、**篡改的更新目标被跳过**、**更新后没就绪则自动回滚**、**回滚也起不来时停下**、**没有回滚目标时不动**）、**重启进度页与就绪跳转**、**计划文件读后即删**、损坏计划的失败日志 |
 | `progress-page-unit.mjs` | 进度页与本地服务：页面 200 / HTML、状态阶段与 readyUrl、日志路径、未知路径 404、关闭后端口释放 |
@@ -323,7 +326,7 @@ Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额�
 | `settings-unit.mjs` | 三平台自启动文件的生成与拒绝（`.cmd` / `.plist` / `.desktop`）、`set-autostart` 端点、设置页十项（四项偏好 + 日志目录 + 诊断复制 + 日志文件 + 通道 + 锁定 + 回滚）的读写与失败提示、**通道切换与锁定版本（含非法版本号不发请求）**、**回滚两段式确认**、**日志查看器列表 / 正文 / 返回**、**自检报告（九项 / 汇总 / 重查 / 宿主不支持时的提示）**、**重启历史列表（过滤 / 统计 / 复制 JSON / 空历史）**、**自启动三态（读取中 / 未知可重试 / 已开已关）**、**启动时是否打开浏览器的子开关（命令里 `--no-open` 的增删）**、**图标只画 glyph、主题插件主色接管**、**Star 外链、版本胶囊常显与点它自检**、**打开日志目录**、**诊断信息复制到剪贴板**、**每天 / 每周定时重启（每天·每周切换、星期几、非法时间不发请求、应用与清除）**、**导出诊断包（页面不能下载时给出宿主路径、失败提示）** |
 | `darwin-autostart.mjs` | macOS LaunchAgent 全流程：路径、XML 转义、`--no-open` 往返、单一文件、删除；真机上额外跑 `plutil -lint` |
 | `plugin-compat-unit.mjs` | 已安装插件 DSH 兼容探测：semver 范围（含 `^` / `~` / `||` / 连字符 / 预发布）、`engines.dsh` 与 `peerDependencies` 优先级、缺失清单跳过、错误路径 |
-| `logs-unit.mjs` | 日志列表与读取：两类来源、按 mtime 倒序、id 解析、路径穿越拒绝、128 KB 截断与半行丢弃、缺失文件错误码 |
+| `logs-unit.mjs` | 日志列表与读取：两类来源、按 mtime 倒序、id 解析、路径穿越拒绝、128 KB 截断与半行丢弃、缺失文件错误码、**读取期间文件继续增长也不越过上限** |
 | `prefs-unit.mjs` | `settings.json`：默认值、坏文件回落、通道校验、pin 校验与清除、原子写与并发写、错误码 |
 | `schedule-unit.mjs` | 每天 / 每周计划：`HH:MM` 解析与补零、模式与星期几校验、下一次触发时间（当天 / 次日 / 下周 / 恰好到点）、描述文本、`schedule.json` 原子读写与坏文件回落、清除 |
 | `zip-unit.mjs` | 手写 ZIP：CRC32、deflate、UTF-8 名字标志、目录与 EOCD、条目名拒绝（空 / 绝对 / `..` / 目录）、大小上限、能被 `readZipNames` 读回 |
