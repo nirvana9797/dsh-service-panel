@@ -1,5 +1,11 @@
 # dsh-service-panel
 
+**中文** · [English](README.en.md)
+
+> **English** — dsh-service-panel adds a service-control button to the DeepSeek Harness Web UI: one click to restart or stop the service and to check / install harness updates. A restart first opens a local progress page and jumps back to the page you were on once DSH is ready. Works on Windows, macOS and Linux (Startup shortcut / LaunchAgent / XDG autostart). Also included: a safety gate that refuses restarts while sessions or jobs are running, delayed and idle-waiting stops, a restart history with failure diagnosis, a log viewer, a nine-probe self-check, a redacted diagnostics ZIP, scheduled daily / weekly restarts, rollback (automatic once when an update does not come up), and update channels with version pinning.
+>
+> Full English documentation: **[README.en.md](README.en.md)**
+
 给 DeepSeek Harness Web 面板加一个服务控制图标：一键**重启**、**关闭**服务，并**检查 / 安装 harness 更新**。重启时会先打开一个本地进度页，DSH 就绪后自动跳转，不再盯着失效页面。
 支持 **Windows、macOS、Linux**：登录自启动分别写入 Startup 快捷方式、LaunchAgent 与 XDG 自启动项。
 设置页顶部带一条 **点个 Star ⭐ · 提 issue ↗** 的外链，右侧是一枚常显当前版本、点一下就检查本插件更新的胶囊。

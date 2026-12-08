@@ -14,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "cordis.patch.yml", "README.md", "LICENSE"],
+  "files": ["lib", "cordis.patch.yml", "README.md", "README.en.md", "LICENSE"],
   "keywords": [
     "dsh",
     "dsh-plugin",
