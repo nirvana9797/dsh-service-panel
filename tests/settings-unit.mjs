@@ -1089,6 +1089,8 @@ await settle();
 hist = renderComponent(historyElement.type, historyElement.props);
 check("the history lists both restarts", byClass(hist, "dsc-hist").length === 2, byClass(hist, "dsc-hist").length);
 check("the newest restart is first", byClass(hist, "dsc-hist")[0].props.key === "h2", byClass(hist, "dsc-hist")[0].props.key);
+const histTime = textOf(byClass(byClass(hist, "dsc-hist")[0], "dsc-hist-time")[0]);
+check("an older restart keeps its date", /^\d{2}-\d{2} \d{2}:\d{2}$/.test(histTime), histTime);
 check("the history summarises the page", textOf(hist).includes("共 2 次 · 失败 1 · 平均 3 秒"), textOf(hist));
 check("the history names outcomes", textOf(hist).includes("成功") && textOf(hist).includes("失败"), textOf(hist));
 check("the history shows the version change", textOf(hist).includes("0.4.3 → 0.4.4"), textOf(hist));

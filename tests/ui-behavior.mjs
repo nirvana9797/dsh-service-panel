@@ -805,6 +805,9 @@ check("danger button has an active state", css.includes(".dsc-btn-danger:active:
 check("buttons keep a focus ring", css.includes(".dsc-btn:focus-visible"));
 check("disabled buttons are visibly dimmed", /\.dsc-btn:disabled\{[^}]*opacity:\.55/.test(css), css.slice(0, 200));
 check("the collapse control has a hover state", css.includes(".dsc-close:hover"));
+check("the panel card cannot grow past the viewport", /\.dsc-card\{[^}]*max-height:calc\(100vh - 72px\)/.test(css) && /\.dsc-card\{[^}]*overflow:auto/.test(css), "a tall list must scroll inside the card");
+check("the card header stays reachable while the card scrolls", /\.dsc-card > \.dsc-head\{[^}]*position:sticky/.test(css) && /\.dsc-card > \.dsc-head\{[^}]*top:0/.test(css), "the collapse control must never scroll away");
+check("the history list scrolls inside the card", /\.dsc-hist-list\{[^}]*max-height:min\(320px,45vh\)/.test(css) && /\.dsc-hist-list\{[^}]*overflow:auto/.test(css), "26 records must not stretch the panel");
 
 // --- dictionary parity -------------------------------------------------------
 const dictStart = code.indexOf("const DICT = {");
