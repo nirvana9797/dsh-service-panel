@@ -196,7 +196,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 ### 设置页
 
-宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.11.0`），点它才去 npm 查；查到有新版就地变成 `v0.11.0 → v0.12.0` 并高亮。往下是四项偏好设置（登录自启动里还可再选启动时是否打开浏览器）、日志目录、**日志文件查看器**、**每天 / 每周定时重启**与诊断工具（复制诊断信息 / 运行自检 / 导出诊断包），再往下是**更新通道 / 锁定版本 / 回滚**（有可回滚版本时才出现），底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
+宿主 Settings 里会多出一页「服务控制」：顶部一条横栏左边是**点个 Star ⭐ · 遇到问题？提 issue ↗**，右边是一枚胶囊——**平时直接显示本插件当前版本**（如 `v0.15.4`），点它才去 npm 查；查到有新版就地变成 `旧版本 → 新版本` 并高亮。往下是四项偏好设置（登录自启动里还可再选启动时是否打开浏览器）、日志目录、**日志文件查看器**、**每天 / 每周定时重启**与诊断工具（复制诊断信息 / 运行自检 / 导出诊断包），再往下是**更新通道 / 锁定版本 / 回滚**（有可回滚版本时才出现），底部是**运行信息**（当前版本、Node、端口、PID、已运行时长、配置名）与**检查更新**按钮。
 
 | 设置 | 存在哪 | 说明 |
 | --- | --- | --- |
@@ -246,7 +246,7 @@ DSH 的插件树加载要几十秒，如果直接等旧标签页失效，用户�
 
 | 部分 | 文件 | 说明 |
 | --- | --- | --- |
-| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / check-update / check-plugin-update / check-plugin-compat / restart / stop / cancel-stop / list-logs / read-log / get-prefs / set-prefs / schedule-restart / cancel-schedule / get-schedule / set-schedule / rollback / self-check / list-history / export-bundle），用 `ctx.effect` 随插件卸载注销 |
+| 宿主半 | lib/index.js | Cordis 函数式插件，注册 `/dsh-service-panel` 前缀路由（status / diagnostics / open-logs / check-update / check-plugin-update / check-plugin-compat / restart / stop / cancel-stop / set-autostart / self-check / list-history / list-logs / read-log / get-prefs / set-prefs / schedule-restart / cancel-schedule / get-schedule / set-schedule / export-bundle / rollback），用 `ctx.effect` 随插件卸载注销 |
 | 活跃探测 | lib/activity.js | 通过 `ctx.reflect.get` 读 `agents` / `jobs`，两个都没有时返回 `checked: false`，绝不误拦 |
 | 历史与诊断 | lib/history.js | `history.json` 的读写、上一条的结算、失败码到诊断的映射；每条记录还带 `fromVersion`，回滚靠它；`queryHistory` 负责分页、按结果 / 动作筛选与统计（「成功」按结算结果算，不按请求是否被接受） |
 | 自检 | lib/self-check.js | 九项只读探测：Node 与 `execPath`、助手文件、状态目录（写探针再删）、宿主日志目录、监听端口、两份 JSON、磁盘余量；每项给 `pass` / `warn` / `fail` 加一个错误码 |
@@ -301,8 +301,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > `0.0.0-stage` 占位版本，它的 tarball 是 302 跳转，pnpm 解析不了。三种解法：
 >
 > 1. 等几分钟再试（镜像通常几分钟内同步完）；
-> 2. 显式写版本号（例如 `dsh-service-panel@0.15.3`），pnpm 会直接取该版本的 tarball；
-> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.15.3 --registry=https://registry.npmjs.org`。
+> 2. 显式写版本号（例如 `dsh-service-panel@0.15.4`），pnpm 会直接取该版本的 tarball；
+> 3. 临时指定官方源：`dsh plugin --profile web add dsh-service-panel@0.15.4 --registry=https://registry.npmjs.org`。
 
 装完重启一次 harness 即可生效。可以用 `dsh --profile web --dump-config` 确认组合后的配置里
 只有一条 `service-panel` 条目。
