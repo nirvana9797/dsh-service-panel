@@ -1137,6 +1137,7 @@ hostPage = render(hostSettings);
 const recurringRowOf = (page) => byClass(page, "dsc-set-row").filter((item) => textOf(item).includes("每天或每周定时重启"))[0];
 let recurringRow = recurringRowOf(hostPage);
 check("the recurring row is offered", recurringRow !== undefined, textOf(hostPage));
+check("the recurring row stacks its controls under the text", String(recurringRow.props.className || "").split(/\s+/).includes("dsc-set-row-stack"), recurringRow.props.className);
 check("the host page grows one more row", byClass(hostPage, "dsc-set-row").length === 11, byClass(hostPage, "dsc-set-row").length);
 check("the row offers daily and weekly", byClass(recurringRow, "dsc-chip").length === 2, byClass(recurringRow, "dsc-chip").map(textOf).join(","));
 check("no weekday is shown before weekly is picked", textOf(recurringRow).includes("周一") === false, textOf(recurringRow));
