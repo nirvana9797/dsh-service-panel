@@ -6,6 +6,7 @@
  * one has to land on the requested weekday no matter which day it is set on.
  * Both are tested against fixed dates so the suite cannot flake near midnight.
  */
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +88,24 @@ const nextSunday = nextOccurrence({ mode: "weekly", at: "03:00", weekday: 0 }, m
 check("a weekday before today wraps to next week", nextSunday.getDate() === 11 && nextSunday.getDay() === 0, nextSunday && nextSunday.toString());
 const nextSameDay = nextOccurrence({ mode: "weekly", at: "23:00", weekday: 1 }, mondayNoon);
 check("today's weekday with a later time is today", nextSameDay.getDate() === 5 && nextSameDay.getDay() === 1, nextSameDay && nextSameDay.toString());
+
+// A spring-forward gap must not silently move the requested wall-clock time.
+// Europe/Berlin skips 02:00-03:00 on 2026-03-29, so 02:30 does not exist that
+// day. Run in a child process so the host timezone cannot make this flaky.
+const scheduleModuleUrl = new URL("../lib/schedule.js", import.meta.url).href;
+const dstProbe = spawnSync(process.execPath, ["--input-type=module", "-e", `
+import { nextOccurrence } from ${JSON.stringify(scheduleModuleUrl)};
+const daily = nextOccurrence({ mode: "daily", at: "02:30" }, new Date(2026, 2, 28, 12, 0, 0, 0));
+const weekly = nextOccurrence({ mode: "weekly", at: "02:30", weekday: 0 }, new Date(2026, 2, 23, 12, 0, 0, 0));
+console.log(JSON.stringify({
+  daily: [daily.getFullYear(), daily.getMonth() + 1, daily.getDate(), daily.getHours(), daily.getMinutes()],
+  weekly: [weekly.getFullYear(), weekly.getMonth() + 1, weekly.getDate(), weekly.getHours(), weekly.getMinutes()]
+}));
+`], { env: Object.assign({}, process.env, { TZ: "Europe/Berlin" }), encoding: "utf8" });
+let dst = null;
+try { dst = JSON.parse((dstProbe.stdout || "").trim()); } catch { /* reported below */ }
+check("a spring-forward gap skips the daily slot", dst !== null && JSON.stringify(dst.daily) === JSON.stringify([2026, 3, 30, 2, 30]), { status: dstProbe.status, stderr: dstProbe.stderr, dst });
+check("a spring-forward gap skips the weekly slot", dst !== null && JSON.stringify(dst.weekly) === JSON.stringify([2026, 4, 5, 2, 30]), { status: dstProbe.status, stderr: dstProbe.stderr, dst });
 
 check("a bad spec has no next occurrence", nextOccurrence({ mode: "daily", at: "nope" }, mondayNoon) === null, nextOccurrence({ mode: "daily", at: "nope" }, mondayNoon));
 check("an invalid clock falls back to now", nextOccurrence({ mode: "daily", at: "03:00" }, "not a date") instanceof Date, "fallback");

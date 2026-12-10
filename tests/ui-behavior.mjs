@@ -133,6 +133,8 @@ const server = {
 	scheduledStop: null,
 	scheduledRestart: null,
 	lastScheduledRestart: null,
+	// Set to a promise to hold a check-update response open in a test.
+	checkGate: null,
 	safety: { enabled: true }
 };
 
@@ -167,6 +169,7 @@ const fetchStub = async function (url, init) {
 	rpcCalls.push({ method: body.method, payload: body.payload });
 	let result;
 	if (body.method === "check-update") {
+		if (server.checkGate !== null) await server.checkGate;
 		result = {
 			ok: true,
 			update: {
@@ -203,6 +206,8 @@ const fetchStub = async function (url, init) {
 			message: "scheduled"
 		};
 	} else if (body.method === "cancel-schedule") {
+		server.scheduledRestart = null;
+		server.lastScheduledRestart = { outcome: "cancelled", reason: "user", at: new Date().toISOString(), dueAt: "2026-12-03T11:30:00.000Z" };
 		result = { ok: true, action: "cancel-schedule", cancelled: true, message: "cancelled" };
 	} else if (body.method === "restart") {
 		result = {
@@ -361,6 +366,24 @@ render();
 // --- uptime formatting -------------------------------------------------------
 const uptimeText = textOf(render());
 check("uptime renders hours and minutes", uptimeText.includes("1 小时 2 分"), uptimeText);
+
+// --- a slow automatic update check must not dismiss a confirmation --------
+let releaseCheck = null;
+server.checkGate = new Promise((resolve) => { releaseCheck = resolve; });
+resetPanel();
+openCard();
+await settle();
+let slowCard = render();
+findByText(slowCard, "重启服务").props.onClick();
+slowCard = render();
+check("a confirmation is open before the check returns", textOf(slowCard).includes("确认重启"), textOf(slowCard));
+releaseCheck();
+server.checkGate = null;
+await settle();
+slowCard = render();
+check("a background update check does not dismiss a confirmation", textOf(slowCard).includes("确认重启"), textOf(slowCard));
+findByText(slowCard, "取消").props.onClick();
+render();
 server.uptimeSec = 125;
 await refresh();
 render();
@@ -424,6 +447,9 @@ check("stop cancel sends no rpc", rpcCalls.filter((call) => call.method === "sto
 // --- offline rendering -------------------------------------------------------
 server.online = false;
 await refresh();
+card = render();
+check("one failed poll keeps the last known status", textOf(card).includes("运行中"), textOf(card));
+await settle();
 card = render();
 check("offline state is labelled", textOf(card).includes("未连接"), textOf(card));
 check("offline state hides the port", /端口\s*-/.test(textOf(card).replace(/\s+/g, " ")) || textOf(card).includes("端口"), textOf(card));
@@ -516,6 +542,15 @@ laterButton.props.onClick();
 card = render();
 check("scheduling offers four delays", findAllByClass(card, "dsc-chip").length === 4, findAllByClass(card, "dsc-chip").length);
 check("the delays are labelled", textOf(card).includes("30 分钟后") && textOf(card).includes("1 小时后"), textOf(card));
+const customInput = findByClass(card, "dsc-num");
+check("scheduling accepts a custom delay", customInput !== null, textOf(card));
+customInput.props.onChange({ target: { value: "45" } });
+findByText(render(), "确定").props.onClick();
+await settle();
+const customCall = rpcCalls.filter((call) => call.method === "schedule-restart").pop();
+check("a custom delay is sent in milliseconds", customCall !== undefined && customCall.payload.delayMs === 2700000, customCall && customCall.payload);
+findByText(render(), "定时重启").props.onClick();
+card = render();
 findByText(card, "30 分钟后").props.onClick();
 await settle();
 const scheduleCall = rpcCalls.filter((call) => call.method === "schedule-restart").pop();
@@ -532,12 +567,18 @@ check("a scheduled restart can be cancelled", cancelLater !== null, textOf(card)
 cancelLater.props.onClick();
 await settle();
 check("cancelling a schedule asks the host", rpcCalls.some((call) => call.method === "cancel-schedule"), JSON.stringify(rpcCalls.map((c) => c.method)));
+card = render();
+check("cancelling a schedule confirms at once", textOf(card).includes("已取消定时重启"), textOf(card));
 
 server.scheduledRestart = null;
-server.lastScheduledRestart = { outcome: "cancelled", dueAt: "2026-12-03T11:30:00.000Z", at: new Date().toISOString() };
+server.lastScheduledRestart = { outcome: "cancelled", reason: "active-work", dueAt: "2026-12-03T11:30:00.000Z", at: new Date().toISOString() };
 await refresh();
 card = render();
-check("a cancelled schedule explains itself", textOf(card).includes("定时重启已取消"), textOf(card));
+check("a work-blocked schedule explains itself", textOf(card).includes("定时重启已取消"), textOf(card));
+server.lastScheduledRestart = { outcome: "cancelled", reason: "user", dueAt: "2026-12-03T11:30:00.000Z", at: new Date().toISOString() };
+await refresh();
+card = render();
+check("a user cancellation is not reported as blocked work", textOf(card).includes("到点时还有任务在运行") === false, textOf(card));
 server.lastScheduledRestart = null;
 await refresh();
 
@@ -659,7 +700,7 @@ tick(6);
 card = render();
 const deadText = textOf(card);
 check("the countdown tries to close the tab automatically", closeCalls === closeBeforeAuto + 1, { closeBeforeAuto, closeCalls });
-check("the countdown ends on the dead page", deadText.includes("服务已重启"), deadText);
+check("the countdown ends on the dead page", deadText.includes("服务正在重启"), deadText);
 check("the dead page stops counting", deadText.includes("秒后失效") === false, deadText);
 check("the dead page names the helper log", deadText.includes("restart-now.log"), deadText);
 const closeButton = findByText(card, "关闭此页面");

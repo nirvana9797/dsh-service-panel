@@ -39,7 +39,7 @@ function runChild(mode) {
 			return null;
 		}
 	};
-	return { code: started.status, out: out, err: String(started.stderr || ""), state: line("STATE"), result: parse("RESULT"), status: parse("STATUS") };
+	return { code: started.status, out: out, err: String(started.stderr || ""), state: line("STATE"), result: parse("RESULT"), status: parse("STATUS"), refused: parse("REFUSED") };
 }
 
 function historyOf(state) {
@@ -77,6 +77,15 @@ function historyOf(state) {
 	check("refuse-stop: the refusal is recorded as a stop", history !== null && history.entries[0].action === "stop", history && history.entries[0]);
 }
 
+// --- a refused manual action leaves an armed timer alone ---------------------
+for (const mode of ["schedule-refuse", "schedule-stop-refuse"]) {
+	const run = runChild(mode);
+	check(mode + ": the child exits cleanly", run.code === 0, { code: run.code, err: run.err });
+	check(mode + ": the schedule was accepted first", run.result !== null && run.result.ok === true && run.result.scheduled === true, run.result);
+	check(mode + ": the manual action is refused", run.refused !== null && run.refused.ok === false && run.refused.error.code === "active-work", run.refused);
+	check(mode + ": the user timer survives the refusal", run.status !== null && run.status.scheduledRestart !== null && typeof run.status.scheduledRestart.dueAt === "string", run.status && run.status.scheduledRestart);
+}
+
 // --- force is the documented way past the gate -------------------------------
 {
 	const run = runChild("force");
@@ -96,6 +105,15 @@ function historyOf(state) {
 	check("delay: the message names the wait", run.result !== null && /will stop in/.test(run.result.message), run.result && run.result.message);
 	const history = historyOf(run.state);
 	check("delay: the scheduled stop is recorded", history !== null && history.entries[0].mode === "delay" && typeof history.entries[0].dueAt === "string", history && history.entries[0]);
+}
+
+// --- with the safety gate off, live work must not cancel a delayed stop ------
+{
+	const run = runChild("delay-safety-off");
+	check("delay-safety-off: the child exits cleanly", run.code === 0, { code: run.code, err: run.err });
+	const history = historyOf(run.state);
+	check("delay-safety-off: the stop actually fired", history !== null && typeof history.entries[0].firedAt === "string", history && history.entries[0]);
+	check("delay-safety-off: the stop was not cancelled", history !== null && history.entries[0].outcome !== "cancelled", history && history.entries[0]);
 }
 
 // --- an idle stop leaves as soon as the harness is free ----------------------
@@ -128,4 +146,4 @@ if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);
 }
-console.log("safety gate: OK (6 modes)");
+console.log("safety gate: OK (9 modes)");

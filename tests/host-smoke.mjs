@@ -270,6 +270,8 @@ check("status offers a rollback slot", afterPrefs.status.rollback !== null && ty
 check("status reports no scheduled restart", afterPrefs.status.scheduledRestart === null, afterPrefs.status.scheduledRestart);
 const nothingScheduled = JSON.parse((await call("POST", "cancel-schedule")).body).result;
 check("cancelling nothing is refused", nothingScheduled.ok === false && nothingScheduled.error.code === "nothing-scheduled", nothingScheduled);
+const zeroDelay = JSON.parse((await call("POST", "schedule-restart", { delayMs: 0 })).body).result;
+check("a zero delay is refused instead of becoming a minute", zeroDelay.ok === false && zeroDelay.error.code === "invalid-delay", zeroDelay);
 
 // --- the recurring restart and the diagnostics bundle ------------------------
 // Nothing is scheduled on a fresh profile, and asking is never destructive.
@@ -282,6 +284,8 @@ const badSchedule = JSON.parse((await call("POST", "set-schedule", { schedule: {
 check("an unknown schedule mode is refused", badSchedule.ok === false && badSchedule.error.code === "invalid-schedule", badSchedule);
 const badClock = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "daily", at: "25:00" } })).body).result;
 check("an impossible time is refused", badClock.ok === false && badClock.error.code === "invalid-schedule", badClock);
+const missingSchedule = JSON.parse((await call("POST", "set-schedule", {})).body).result;
+check("a missing schedule field is refused instead of clearing", missingSchedule.ok === false && missingSchedule.error.code === "invalid-schedule", missingSchedule);
 const noWeekday = JSON.parse((await call("POST", "set-schedule", { schedule: { mode: "weekly", at: "03:00" } })).body).result;
 check("a weekly schedule needs a weekday", noWeekday.ok === false && noWeekday.error.code === "invalid-schedule", noWeekday);
 

@@ -138,6 +138,25 @@ summary = bootSummary();
 check("an update failure is recorded on the entry", summary.lastRestart.updateFailed === true, summary.lastRestart);
 check("an update failure wins the diagnosis", summary.diagnosis.code === "update-failed", summary.diagnosis);
 
+// --- a successful rollback still reports the failed update -----------------
+reset();
+const logRollback = writeLog("rollback.log", ["helper started for pid 1 on port 18082", "installing @deepseek-ai/dsh@9.9.9", "update failed (code 1): boom", "auto rollback started", "auto rollback finished", "helper finished"]);
+recordEntry({ id: "r7", at: new Date().toISOString(), action: "restart", ok: true, update: "9.9.9", log: logRollback });
+summary = bootSummary();
+check("a rolled-back update settles as relaunched", summary.lastRestart.outcome === "relaunched", summary.lastRestart);
+check("a rolled-back update keeps its flags", summary.lastRestart.updateFailed === true && summary.lastRestart.rolledBack === true, summary.lastRestart);
+check("a rolled-back update still gets a diagnosis", summary.diagnosis !== null && summary.diagnosis.code === "update-rolled-back", summary.diagnosis);
+
+// --- a failed rollback is reported honestly ----------------------------------
+reset();
+const logRollbackFail = writeLog("rollback-fail.log", ["helper started for pid 1 on port 18082", "installing @deepseek-ai/dsh@9.9.9", "update failed (code 1): boom", "auto rollback started", "auto rollback failed: the restored version could not start: boom"]);
+recordEntry({ id: "r8", at: new Date().toISOString(), action: "restart", ok: true, update: "9.9.9", log: logRollbackFail });
+summary = bootSummary();
+check("a failed rollback is not reported as recovered", summary.lastRestart.outcome === "failed", summary.lastRestart);
+check("a failed rollback keeps its detail", summary.lastRestart.detail === "rollback-failed", summary.lastRestart);
+check("a failed rollback marks the flag", summary.lastRestart.rollbackFailed === true, summary.lastRestart);
+check("a failed rollback gets its own diagnosis", summary.diagnosis !== null && summary.diagnosis.code === "rollback-failed", summary.diagnosis);
+
 // --- a stop settles as stopped ----------------------------------------------
 reset();
 recordEntry({ id: "s1", at: new Date().toISOString(), action: "stop", trigger: "manual", ok: true });

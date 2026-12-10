@@ -12,7 +12,7 @@ With autostart enabled you can also decide separately **whether to open the DSH 
 
 A **safety gate** is on by default: while sessions or background jobs are running, restart and stop are **refused outright** (not a dialog that leaves the judgement to you). Stops can be **delayed** or **wait for idle**; every restart is recorded in the history, and failures tell you why.
 
-It also supports **scheduled restarts** — in 5 / 15 / 30 minutes or 1 hour, or fixed to a **daily / weekly time** (the plan is persisted, survives restarts, and can be cancelled at any time before it fires) — **rollback to the previous version** (using the old version recorded in the restart history, through the same restart path; if an update installs but the new process never comes up, it **rolls back once automatically**), and **update channels with version pinning** (`latest` / `next` / `rc`, or pin an exact version). Diagnostics come with **actionable suggestions** — which log to read, open the log directory, roll back, clear the pin — each with the reason it is suggested; the whole set can also be **exported as a ZIP** (tokens redacted).
+It also supports **scheduled restarts** — in 5 / 15 / 30 / 60 minutes or a custom 1–60-minute delay, or fixed to a **daily / weekly time** (the plan is persisted, survives restarts, and can be cancelled at any time before it fires) — **rollback to the previous version** (using the old version recorded in the restart history, through the same restart path; if an update installs but the new process never comes up, it **rolls back once automatically**), and **update channels with version pinning** (`latest` / `next` / `rc`, or pin an exact version). Diagnostics come with **actionable suggestions** — which log to read, open the log directory, roll back, clear the pin — each with the reason it is suggested; the whole set can also be **exported as a ZIP** (tokens redacted).
 
 ## UI
 
@@ -21,7 +21,7 @@ In the bottom-right corner, immediately left of the "Check for updates" pill, si
 - Hover: service state and port; when a newer version exists, "Can update to x.y.z"
 - Click: expands the panel showing status / port / PID / uptime / memory / CPU / version / latest version / last restart (result · duration · trigger)
 - **Logs**: a "Logs · View logs" row opens the viewer — the left list has two groups, "Host" and "Restart"; clicking one reads one; the body shows only the last 128 KB and says so when truncated; the card widens to 520px at the same time
-- **Scheduled restart**: the confirmation area gains a "Schedule restart" option, 5 / 15 / 30 minutes or 1 hour later; once scheduled the row shows the due time and the button becomes "Cancel scheduled restart". With a daily / weekly plan, the panel shows an extra row "Daily or weekly restart · next x"
+- **Scheduled restart**: the confirmation area gains a "Schedule restart" option, 5 / 15 / 30 / 60 minutes later, or a custom 1–60-minute delay; once scheduled the row shows the due time and the button becomes "Cancel scheduled restart". With a daily / weekly plan, the panel shows an extra row "Daily or weekly restart · next x"
 - **Restart service**: exits the current process and lets a detached helper start dsh again with exactly the same command line; the helper first opens a local "restart progress page", and once DSH prints a new token the page jumps automatically, **back to the page you were on**; the old panel tab tries to close itself when the countdown ends and asks for a manual close only if the browser refuses
 - **Stop service**: exits only, no relaunch. Dangerous buttons are not filled solid red; they use the theme's error colour for an outline and a light fill
 - **Check for updates**: runs `npm view @deepseek-ai/dsh@latest version` and compares it with the installed version
@@ -51,7 +51,7 @@ Restarts can be pushed back by tens of minutes, or fixed to a daily / weekly tim
 
 **Delayed restart** (for "let me finish committing this first"):
 
-- Four options: 5 / 15 / 30 minutes or 1 hour later; selecting acknowledges immediately and the panel row shows the due time (`schedule-restart`)
+- Four quick options: 5 / 15 / 30 minutes or 1 hour later; a custom 1–60-minute delay can also be entered, and selecting acknowledges immediately and the panel row shows the due time (`schedule-restart`)
 - Once scheduled, the restart and stop buttons give way to a single "Cancel scheduled restart" (`cancel-schedule`); only one schedule is allowed at a time, and scheduling again returns `already-scheduled`
 - These schedules live only in the current process memory: stopping the service, a manual restart or unloading the plugin clears any pending schedule
 

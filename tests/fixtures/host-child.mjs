@@ -7,7 +7,7 @@
  * refusal keeps it alive so the test can inspect what the plugin remembered.
  *
  * Usage: node host-child.mjs <mode>
- *   delay | idle | idle-timeout | force | refuse | refuse-stop
+ *   delay | delay-safety-off | idle | idle-timeout | force | refuse | refuse-stop
  */
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,11 +27,14 @@ const { apply } = await import("../../lib/index.js");
 /** mode -> the single request this child makes. */
 const REQUESTS = {
 	delay: { method: "stop", payload: { delayMs: 400 } },
+	"delay-safety-off": { method: "stop", payload: { delayMs: 300 } },
 	idle: { method: "stop", payload: { waitForIdle: true } },
 	"idle-timeout": { method: "stop", payload: { waitForIdle: true } },
 	force: { method: "stop", payload: { force: true } },
 	refuse: { method: "restart", payload: {} },
-	"refuse-stop": { method: "stop", payload: {} }
+	"refuse-stop": { method: "stop", payload: {} },
+	"schedule-refuse": { method: "schedule-restart", payload: { delayMs: 600000 } },
+	"schedule-stop-refuse": { method: "schedule-restart", payload: { delayMs: 600000 } }
 };
 const request = REQUESTS[mode];
 if (!request) {
@@ -65,7 +68,9 @@ const ctx = {
 	}
 };
 
-apply(ctx, mode === "idle-timeout" ? { idlePollMs: 30, idleTimeoutMs: 200 } : { idlePollMs: 50 });
+const config = mode === "idle-timeout" ? { idlePollMs: 30, idleTimeoutMs: 200 } : { idlePollMs: 50 };
+if (mode === "delay-safety-off") config.safety = false;
+apply(ctx, config);
 
 function call(method, payload) {
 	const req = new EventEmitter();
@@ -84,6 +89,13 @@ function call(method, payload) {
 process.stdout.write("STATE " + stateRoot + "\n");
 const result = await call(request.method, request.payload);
 process.stdout.write("RESULT " + JSON.stringify(result) + "\n");
+if (mode === "schedule-refuse" || mode === "schedule-stop-refuse") {
+	const refused = await call(mode === "schedule-refuse" ? "restart" : "stop", {});
+	const status = await call("status", {});
+	process.stdout.write("REFUSED " + JSON.stringify(refused) + "\n");
+	process.stdout.write("STATUS " + JSON.stringify(status.status) + "\n");
+	process.exit(0);
+}
 
 if (mode === "idle-timeout") {
 	// The deadline cancels the stop; read the panel state back to prove the

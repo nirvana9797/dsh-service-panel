@@ -44,6 +44,9 @@ check("a json authorization is masked", redactText("{\"Authorization\":\"abc\"}"
 check("a bearer header is masked", redactText("Authorization: Bearer xyz") === "Authorization: Bearer ***", redactText("Authorization: Bearer xyz"));
 check("a bearer token with punctuation is masked", redactText("Bearer a.b_c-d+e/f==") === "Bearer ***", redactText("Bearer a.b_c-d+e/f=="));
 check("a bearer token ignores case", redactText("bearer xyz") === "Bearer ***", redactText("bearer xyz"));
+check("an env api key is masked", redactText("OPENAI_API_KEY=sk-abc123456789012345") === "OPENAI_API_KEY=***", redactText("OPENAI_API_KEY=sk-abc123456789012345"));
+check("a bare provider key is masked", redactText("key sk-abcdefghijklmnopqrstuvwxyz") === "key ***", redactText("key sk-abcdefghijklmnopqrstuvwxyz"));
+check("a word that merely ends in key is kept", redactText("MONKEY=banana") === "MONKEY=banana", redactText("MONKEY=banana"));
 check("a 32 hex token is masked", redactText("key " + "a".repeat(32)) === "key ***", redactText("key " + "a".repeat(32)));
 check("a 64 hex token is masked", redactText("f".repeat(64)) === "***", redactText("f".repeat(64)));
 check("a short hex string is kept", redactText("deadbeef") === "deadbeef", redactText("deadbeef"));

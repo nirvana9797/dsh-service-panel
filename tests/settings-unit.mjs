@@ -53,6 +53,9 @@ if (windows) {
 	check("the shortcut repeats every argument", command.includes('"C:\\dsh\\bin.js" "web"'), command);
 	check("the shortcut uses cmd line endings", command.endsWith("\r\n"), JSON.stringify(command.slice(-4)));
 
+	const percent = buildCommand({ node: "C:\\100%\\node.exe", args: ["C:\\a%20b\\bin.js"], cwd: "C:\\work%dir" });
+	check("cmd escapes literal percent signs", percent.includes('"C:\\100%%\\node.exe"') && percent.includes('"C:\\a%%20b\\bin.js"') && percent.includes('cd /d "C:\\work%%dir"'), percent);
+
 	const noBrowser = buildCommand({ ...launch, openBrowser: false });
 	check("the browser can be left closed", noBrowser.includes('"--no-open"'), noBrowser);
 	const withBrowser = buildCommand({ ...launch, openBrowser: true, args: launch.args.concat("--no-open") });
@@ -130,6 +133,7 @@ check("the desktop entry sets the path", desktop.includes("Path=/home/u/work dir
 check("the desktop entry parses back", parseAutostart(desktop, "desktop").openBrowser === true && parseAutostart(desktop, "desktop").command.includes("bin.js"), JSON.stringify(parseAutostart(desktop, "desktop")));
 check("the desktop entry records --no-open", parseAutostart(buildCommand({ ...posixLaunch, openBrowser: false }, "linux"), "desktop").openBrowser === false, "no-open lost");
 check("Exec quoting survives reserved characters", buildCommand({ node: "/opt/n", args: ["a b", 'c"d', "e$f"], cwd: "/t" }, "linux").includes('"c\\"d"'), buildCommand({ node: "/opt/n", args: ["a b", 'c"d', "e$f"], cwd: "/t" }, "linux"));
+check("Exec quoting doubles literal percent signs", buildCommand({ node: "/opt/100%/node", args: ["/a%20b/bin.js"], cwd: "/t" }, "linux").includes('Exec="/opt/100%%/node" "/a%%20b/bin.js"'), buildCommand({ node: "/opt/100%/node", args: ["/a%20b/bin.js"], cwd: "/t" }, "linux"));
 
 let unsupported = false;
 try {
@@ -987,12 +991,23 @@ hostPage = render(hostSettings);
 const confirmRollback = buttonWithText(hostPage, "确认回滚到 0.4.4");
 check("a rollback asks for a second click", confirmRollback !== null, textOf(hostPage));
 check("the first click sends nothing", hostCalls.some((item) => item.method === "rollback") === false, JSON.stringify(hostCalls.map((call) => call.method)));
+const broadcastMessages = [];
+const nativeBroadcastChannel = globalThis.BroadcastChannel;
+globalThis.BroadcastChannel = class {
+	constructor(name) { this.name = name; }
+	postMessage(message) { broadcastMessages.push({ channel: this.name, message: message }); }
+	close() {}
+};
 confirmRollback.props.onClick();
 await settle();
+globalThis.BroadcastChannel = nativeBroadcastChannel;
 hostPage = render(hostSettings);
 const rollbackCall = hostCalls.filter((item) => item.method === "rollback").pop();
 check("the confirmed rollback names the version", rollbackCall !== undefined && rollbackCall.payload.version === "0.4.4", rollbackCall && rollbackCall.payload);
 check("a started rollback is reported", textOf(hostPage).includes("正在回滚到 0.4.4"), textOf(hostPage));
+check("a started rollback broadcasts the restart", broadcastMessages.some((item) => item.channel === "dsh-service-panel/closing" && item.message.type === "closing" && item.message.action === "restart"), JSON.stringify(broadcastMessages));
+const lockedRollback = buttonWithText(hostPage, "回滚到 0.4.4");
+check("a started rollback locks the page controls", lockedRollback !== null && lockedRollback.props.disabled === true, lockedRollback && lockedRollback.props.disabled);
 
 // The viewer is a child component; the walker does not invoke it, so it is
 // rendered on its own once the row has mounted it.

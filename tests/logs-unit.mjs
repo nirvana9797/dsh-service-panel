@@ -39,10 +39,11 @@ writeFileSync(join(stateDir(), "restart-2026-12-03T10-11-12-345Z.json"), "{\"pid
 writeFileSync(join(stateDir(), "history.json"), "{}\n", "utf8");
 
 const listed = listLogs();
-check("only the two known folders are listed", listed.length === 4, listed.map((entry) => entry.id));
+check("only the two known folders are listed", listed.length === 3, listed.map((entry) => entry.id));
 check("harness logs keep their folder prefix", listed.some((entry) => entry.id === "harness:" + startupName), listed.map((entry) => entry.id));
 check("restart logs keep theirs", listed.some((entry) => entry.id === "restart:" + restartName), listed.map((entry) => entry.id));
 check("a plain data file in the state folder is ignored", listed.every((entry) => entry.name !== "history.json"));
+check("a restart plan is never offered as a log", listed.every((entry) => entry.name !== "restart-2026-12-03T10-11-12-345Z.json"), listed.map((entry) => entry.name));
 check("a dot file is ignored", listed.every((entry) => entry.name !== ".hidden.log"));
 check("a markdown file is ignored", listed.every((entry) => entry.name !== "notes.md"));
 check("a json harness log is typed as data", listed.some((entry) => entry.name === "state.json" && entry.kind === "data"), listed.map((entry) => entry.kind));
@@ -71,6 +72,7 @@ check("an absolute path is refused", codeOf(() => readLog("harness:/etc/passwd.l
 check("a missing log is reported as missing", codeOf(() => readLog("harness:missing.log")) === "log-missing");
 check("a path outside the state folder is refused", codeOf(() => readRestartLogByPath(join(logsDir(), restartName))) === "invalid-log-id");
 check("a non-restart path is refused", codeOf(() => readRestartLogByPath(join(stateDir(), "history.json"))) === "invalid-log-id");
+check("a restart plan cannot be read by path", codeOf(() => readRestartLogByPath(join(stateDir(), "restart-2026-12-03T10-11-12-345Z.json"))) === "invalid-log-id");
 check("a missing restart log is missing", codeOf(() => readRestartLogByPath(join(stateDir(), "restart-2020-01-01T00-00-00-000Z.log"))) === "log-missing");
 
 const at = function (value) {
@@ -91,6 +93,22 @@ check("a big log is truncated", tail.truncated === true);
 check("the tail is capped", tail.shownBytes <= MAX_LOG_BYTES, tail.shownBytes);
 check("the tail starts on a line boundary", /^L\d{5} /.test(tail.text), tail.text.slice(0, 12));
 check("the tail keeps the newest line", tail.text.trimEnd().endsWith(bigLines[bigLines.length - 1]), tail.text.slice(-16));
+
+// A 128 KB window can begin exactly after a newline. That complete first line
+// must survive instead of being mistaken for the seam's half line.
+const boundaryHead = "A".repeat(MAX_LOG_BYTES - 1) + "\n";
+const boundaryTail = "SECOND " + "B".repeat(80) + "\n";
+writeFileSync(join(logsDir(), "startup-boundary.log"), boundaryHead + boundaryTail, "utf8");
+const boundary = readLog("harness:startup-boundary.log");
+check("a window starting on a line boundary keeps the whole first line", boundary.text === boundaryTail, boundary.text.slice(0, 40));
+check("a boundary-aligned window is still marked truncated", boundary.truncated === true, boundary.truncated);
+
+// A single line longer than the window has no complete line inside it. The
+// reader must not return a mid-line fragment that looks like log content.
+writeFileSync(join(logsDir(), "startup-oneline.log"), "Z".repeat(MAX_LOG_BYTES + 1024), "utf8");
+const oneLine = readLog("harness:startup-oneline.log");
+check("a window inside one long line returns no partial line", oneLine.text === "", oneLine.text.slice(0, 40));
+check("an empty tail reports zero shown bytes", oneLine.shownBytes === 0, oneLine.shownBytes);
 
 for (let index = 0; index < MAX_LOG_ENTRIES + 6; index += 1) {
 	writeFileSync(join(logsDir(), "startup-" + String(index).padStart(3, "0") + ".log"), "x\n", "utf8");
