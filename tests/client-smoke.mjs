@@ -270,6 +270,9 @@ check("the runtime facts are a grid", pluginCss.includes(".dsc-facts{display:gri
 check("the corner button is a pill", /\.dsc-icon\{[^}]*width:34px/.test(pluginCss) && /\.dsc-icon\{[^}]*border-radius:9px/.test(pluginCss), pluginCss.slice(0, 200));
 check("the corner button has no label rule", pluginCss.includes(".dsc-icon-label") === false);
 check("the corner button takes an accent hook", /\.dsc-icon\{[^}]*color:var\(--dsc-accent,var\(--dsw-accent-strong/.test(pluginCss), pluginCss.slice(0, 300));
+check("a custom icon image fills the corner button", /\.dsc-icon-img\{[^}]*object-fit:cover/.test(pluginCss), pluginCss.slice(0, 300));
+check("the icon file input stays hidden", pluginCss.includes(".dsc-icon-file{display:none}"), pluginCss.slice(0, 300));
+check("the icon preview is a rounded thumbnail", /\.dsc-icon-preview\{[^}]*border-radius:7px/.test(pluginCss), pluginCss.slice(0, 300));
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));

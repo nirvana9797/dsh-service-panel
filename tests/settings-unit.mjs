@@ -230,6 +230,7 @@ const code = readFileSync(join(here, "..", "lib", "client.js"), "utf8");
 
 let entry = null;
 const styleTags = [];
+let petRootNode = null;
 // dsh-claude-style paints the page through packaged CSS and marks the body
 // with this attribute instead of publishing an accent custom property.
 const skinAttrs = new Set();
@@ -241,6 +242,7 @@ const documentStub = {
 		removeAttribute(name) { skinAttrs.delete(name); }
 	},
 	querySelector(selector) {
+		if (selector === ".dsh-pet-root") return petRootNode;
 		return styleTags.find((tag) => "style[data-plugin-css=" + JSON.stringify(tag.dataset.pluginCss) + "]" === selector) || null;
 	},
 	createElement() {
@@ -449,6 +451,7 @@ function findAll(node, predicate) {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 const byClass = (node, className) => findAll(node, (item) => typeof item.props.className === "string" && item.props.className.split(/\s+/).includes(className));
+const byRole = (node, role) => findAll(node, (item) => item.props && item.props["data-role"] === role)[0] || null;
 const buttonWithText = (node, text) => findAll(node, (item) => item.type === "button" && textOf(item) === text)[0] || null;
 
 render(Settings);
@@ -457,8 +460,8 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has seven rows", byClass(settings, "dsc-set-row").length === 7, byClass(settings, "dsc-set-row").length);
-check("the browser choice is hidden while autostart is off", byClass(settings, "dsc-set-subrow").length === 0, byClass(settings, "dsc-set-subrow").length);
+check("the settings page has nine rows", byClass(settings, "dsc-set-row").length === 9, byClass(settings, "dsc-set-row").length);
+check("the browser choice is hidden while autostart is off", byRole(settings, "autostart-browser") === null, byRole(settings, "autostart-browser") && byRole(settings, "autostart-browser").props.className);
 check("autostart is named", textOf(settings).includes("登录时自动启动"), textOf(settings));
 check("the autostart description names the platform's file", textOf(settings).includes("dsh-service-panel.cmd"), textOf(settings));
 check("the countdown is named", textOf(settings).includes("重启页面倒计时"), textOf(settings));
@@ -584,6 +587,107 @@ walk(drawn, (item) => {
 	if (item && item.type === "path" && item.props && typeof item.props.d === "string") paths.push(item.props.d);
 });
 check("the corner icon follows the preference", paths.some((d) => d.includes("M3.5 12")), JSON.stringify(paths));
+
+// Custom icon: an uploaded image replaces the built-in glyph in both surfaces.
+const firstFileInput = byClass(settings, "dsc-icon-file")[0];
+check("the icon picker accepts images", firstFileInput !== undefined && firstFileInput.props.accept === "image/png,image/webp,image/jpeg", firstFileInput && firstFileInput.props.accept);
+check("the upload control is offered", textOf(byClass(settings, "dsc-icon-upload")[0]) === "上传图标", textOf(settings));
+check("no custom preview exists before upload", byClass(settings, "dsc-icon-preview").length === 0, byClass(settings, "dsc-icon-preview").length);
+const iconDataUrl = "data:image/png;base64,AAAA";
+globalThis.FileReader = class {
+	readAsDataURL(file) {
+		this.result = file.dataUrl;
+		this.onload();
+	}
+};
+firstFileInput.props.onChange({ target: { files: [{ type: "image/png", size: 4, dataUrl: iconDataUrl }], value: "C:\\icon.png" } });
+settings = render(Settings);
+check("the uploaded icon is selected", store.get("dsh-service-panel/prefs").includes('"icon":"custom"'), store.get("dsh-service-panel/prefs"));
+check("the custom chip appears", byClass(settings, "dsc-chip").length === 4 && textOf(byClass(settings, "dsc-chip")[3]) === "自定义", byClass(settings, "dsc-chip").map(textOf).join(","));
+check("the custom chip is active", byClass(settings, "dsc-chip-custom")[0].props["data-active"] === "true", byClass(settings, "dsc-chip-custom")[0].props["data-active"]);
+check("the preview shows the upload", byClass(settings, "dsc-icon-preview")[0].props.src === iconDataUrl, byClass(settings, "dsc-icon-preview")[0].props.src);
+check("the upload control switches to replace", textOf(byClass(settings, "dsc-icon-upload")[0]) === "更换图标", textOf(settings));
+
+byClass(settings, "dsc-icon-file")[0].props.onChange({ target: { files: [{ type: "image/gif", size: 4, dataUrl: "data:image/gif;base64,AAAA" }], value: "x" } });
+settings = render(Settings);
+check("unsupported image types are explained", textOf(settings).includes("仅支持 PNG"), textOf(settings));
+check("a rejected upload keeps the previous icon", store.get("dsh-service-panel/prefs").includes(iconDataUrl), store.get("dsh-service-panel/prefs"));
+
+byClass(settings, "dsc-icon-file")[0].props.onChange({ target: { files: [{ type: "image/png", size: 524289, dataUrl: iconDataUrl }], value: "x" } });
+settings = render(Settings);
+check("oversized images are explained", textOf(settings).includes("512 KB"), textOf(settings));
+
+render(Panel);
+await settle();
+const customCollapsed = render(Panel);
+const customIconButton = byClass(customCollapsed, "dsc-icon")[0];
+check("the corner button marks the custom icon", customIconButton !== undefined && customIconButton.props["data-custom"] === "true", customIconButton && customIconButton.props["data-custom"]);
+const customImage = byClass(customCollapsed, "dsc-icon-img")[0];
+check("the corner button shows the uploaded image", customImage !== undefined && customImage.props.src === iconDataUrl, customImage && customImage.props.src);
+
+byClass(settings, "dsc-icon-reset")[0].props.onClick();
+settings = render(Settings);
+check("reset removes the custom chip", byClass(settings, "dsc-chip").length === 3, byClass(settings, "dsc-chip").length);
+check("reset restores the power glyph", byClass(settings, "dsc-chip")[0].props["data-active"] === "true", byClass(settings, "dsc-chip")[0].props["data-active"]);
+check("reset is confirmed", textOf(settings).includes("已恢复默认图标"), textOf(settings));
+check("reset clears the stored image", store.get("dsh-service-panel/prefs").includes('"customIcon":""'), store.get("dsh-service-panel/prefs"));
+
+// --- the desktop pet menu setting ------------------------------------------
+const petMenuToggle = byRole(settings, "pet-menu");
+check("the desktop pet menu is offered", petMenuToggle !== undefined && textOf(petMenuToggle) === "已开启", petMenuToggle && textOf(petMenuToggle));
+const petOnlyToggle = byRole(settings, "pet-only");
+check("the pet-only choice is offered", petOnlyToggle !== undefined && textOf(petOnlyToggle) === "已关闭", petOnlyToggle && textOf(petOnlyToggle));
+check("the pet menu explains its dependency", textOf(settings).includes("需要安装并启用 dsh-pet"), textOf(settings));
+
+petMenuToggle.props.onClick();
+settings = render(Settings);
+check("the pet menu can be turned off", textOf(byRole(settings, "pet-menu")) === "已关闭", textOf(byRole(settings, "pet-menu")));
+check("the pet-only choice disappears with the menu", byRole(settings, "pet-only") === null, byRole(settings, "pet-only") && byRole(settings, "pet-only").props.className);
+check("the pet menu preference is stored", store.get("dsh-service-panel/prefs").includes('"petMenu":false'), store.get("dsh-service-panel/prefs"));
+byRole(settings, "pet-menu").props.onClick();
+settings = render(Settings);
+check("the pet menu can be turned back on", textOf(byRole(settings, "pet-menu")) === "已开启", textOf(byRole(settings, "pet-menu")));
+
+// The corner button keeps its fixed position even when dsh-pet's stage
+// occupies the same corner; it only hides once the menu route is registered.
+petRootNode = { getBoundingClientRect: () => ({ left: 1200, right: 1440, top: 720, bottom: 900, width: 240, height: 180 }) };
+let petClicks = 0;
+const petApi = {
+	menuEvents(owner) {
+		if (owner !== "dsh-service-panel") return { ok: false, events: {} };
+		const events = petClicks > 0 ? { "服务控制": "dsh-service-panel" } : {};
+		petClicks = 0;
+		return { ok: true, events: events };
+	}
+};
+const petProps = { petCtx: { get: () => petApi } };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+const anchoredView = renderComponent(Panel, petProps);
+check("the corner button stays fixed when the pet stage is present", anchoredView !== null && (!anchoredView.props.style || anchoredView.props.style.right === undefined), anchoredView && anchoredView.props.style);
+check("the corner button stays visible with the pet menu on", byClass(anchoredView, "dsc-icon").length === 1, byClass(anchoredView, "dsc-icon").length);
+
+byRole(settings, "pet-only").props.onClick();
+settings = render(Settings);
+check("the pet-only choice can be turned on", textOf(byRole(settings, "pet-only")) === "已开启", textOf(byRole(settings, "pet-only")));
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+const hiddenView = renderComponent(Panel, petProps);
+check("the corner button hides when the pet menu is ready", hiddenView === null, hiddenView && hiddenView.type);
+
+petClicks = 1;
+await new Promise((resolve) => setTimeout(resolve, 900));
+const petOpenView = renderComponent(Panel, petProps);
+check("the pet menu opens the panel", byClass(petOpenView, "dsc-card").length === 1, byClass(petOpenView, "dsc-card").length);
+
+petRootNode = null;
+hookStores.delete(Panel);
+renderComponent(Panel, {});
+await settle();
+const fallbackView = renderComponent(Panel, {});
+check("the button returns when no pet is detected", byClass(fallbackView, "dsc-icon").length === 1, byClass(fallbackView, "dsc-icon").length);
 
 // A host that refuses the write is reported instead of swallowed.
 const failing = async function (url, init) {
@@ -937,7 +1041,7 @@ render(hostSettings);
 await settle();
 let hostPage = render(hostSettings);
 
-check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 11, byClass(hostPage, "dsc-set-row").length);
+check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 13, byClass(hostPage, "dsc-set-row").length);
 check("the update channel is named", textOf(hostPage).includes("更新通道"), textOf(hostPage));
 check("the pin row is named", textOf(hostPage).includes("锁定版本"), textOf(hostPage));
 
@@ -1153,7 +1257,7 @@ const recurringRowOf = (page) => byClass(page, "dsc-set-row").filter((item) => t
 let recurringRow = recurringRowOf(hostPage);
 check("the recurring row is offered", recurringRow !== undefined, textOf(hostPage));
 check("the recurring row stacks its controls under the text", String(recurringRow.props.className || "").split(/\s+/).includes("dsc-set-row-stack"), recurringRow.props.className);
-check("the host page grows one more row", byClass(hostPage, "dsc-set-row").length === 11, byClass(hostPage, "dsc-set-row").length);
+check("the host page grows one more row", byClass(hostPage, "dsc-set-row").length === 13, byClass(hostPage, "dsc-set-row").length);
 check("the row offers daily and weekly", byClass(recurringRow, "dsc-chip").length === 2, byClass(recurringRow, "dsc-chip").map(textOf).join(","));
 check("no weekday is shown before weekly is picked", textOf(recurringRow).includes("周一") === false, textOf(recurringRow));
 check("the row starts at 03:00", byClass(recurringRow, "dsc-time")[0].props.value === "03:00", byClass(recurringRow, "dsc-time")[0].props.value);
