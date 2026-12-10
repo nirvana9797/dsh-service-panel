@@ -189,7 +189,7 @@ Both live in `settings.json` in the host state directory (`{version:1,channel,pi
 
 ### Settings page
 
-The host Settings gains a "Service control" page: a bar at the top with **Star ⭐ · Problems? File an issue ↗** on the left and a pill on the right that **normally shows the plugin's current version** (e.g. `v0.15.4`) and only queries npm when clicked; when a newer version is found it becomes `old → new` and highlights. Below are four preferences (autostart can also choose whether to open the browser at startup), the log directory, the **log file viewer**, the **daily / weekly restart** and diagnostic tools (copy diagnostics / run self-check / export bundle), then **update channel / version pin / rollback** (shown only when a rollback is available), and at the bottom **runtime info** (current version, Node, port, PID, uptime, config name) and a **Check for updates** button.
+The host Settings gains a "Service control" page: a bar at the top with **Star ⭐ · Problems? File an issue ↗** on the left and a pill on the right that **normally shows the plugin's current version** (e.g. `v0.15.5`) and only queries npm when clicked; when a newer version is found it becomes `old → new` and highlights. Below are four preferences (autostart can also choose whether to open the browser at startup), the log directory, the **log file viewer**, the **daily / weekly restart** and diagnostic tools (copy diagnostics / run self-check / export bundle), then **update channel / version pin / rollback** (shown only when a rollback is available), and at the bottom **runtime info** (current version, Node, port, PID, uptime, config name) and a **Check for updates** button.
 
 | Setting | Stored in | Notes |
 | --- | --- | --- |
@@ -288,8 +288,8 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 > This is a sync delay of the Chinese mirror `registry.npmmirror.com`: right after a release the mirror only has the `0.0.0-stage` placeholder version npm creates automatically, whose tarball is a 302 redirect that pnpm cannot parse. Three ways out:
 >
 > 1. Wait a few minutes and retry (the mirror usually catches up within minutes);
-> 2. Pin the version explicitly (e.g. `dsh-service-panel@0.15.4`) so pnpm fetches that version's tarball directly;
-> 3. Point at the official registry temporarily: `dsh plugin --profile web add dsh-service-panel@0.15.4 --registry=https://registry.npmjs.org`.
+> 2. Pin the version explicitly (e.g. `dsh-service-panel@0.15.5`) so pnpm fetches that version's tarball directly;
+> 3. Point at the official registry temporarily: `dsh plugin --profile web add dsh-service-panel@0.15.5 --registry=https://registry.npmjs.org`.
 
 Restart the harness once after installing. `dsh --profile web --dump-config` should show a single `service-panel` entry in the merged config.
 
