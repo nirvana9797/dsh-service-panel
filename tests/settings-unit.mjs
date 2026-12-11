@@ -534,6 +534,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 const byClass = (node, className) => findAll(node, (item) => typeof item.props.className === "string" && item.props.className.split(/\s+/).includes(className));
 const byRole = (node, role) => findAll(node, (item) => item.props && item.props["data-role"] === role)[0] || null;
 const buttonWithText = (node, text) => findAll(node, (item) => item.type === "button" && textOf(item) === text)[0] || null;
+/** Icon chips only: the pet menu items reuse the chip look after the icon row. */
+const glyphChips = (node) => byClass(node, "dsc-chip").filter((chip) => String(chip.props.className).split(/\s+/).indexOf("dsc-pet-item") === -1);
 
 render(Settings);
 await settle();
@@ -541,7 +543,7 @@ let settings = render(Settings);
 
 check("the settings page renders its title", textOf(settings).includes("服务控制"), textOf(settings));
 check("the settings page explains itself", textOf(settings).includes("这些偏好只保存在当前浏览器"), textOf(settings));
-check("the settings page has nine rows", byClass(settings, "dsc-set-row").length === 9, byClass(settings, "dsc-set-row").length);
+check("the settings page has ten rows", byClass(settings, "dsc-set-row").length === 10, byClass(settings, "dsc-set-row").length);
 check("the browser choice is hidden while autostart is off", byRole(settings, "autostart-browser") === null, byRole(settings, "autostart-browser") && byRole(settings, "autostart-browser").props.className);
 check("autostart is named", textOf(settings).includes("登录时自动启动"), textOf(settings));
 check("the autostart description names the platform's file", textOf(settings).includes("dsh-service-panel.cmd"), textOf(settings));
@@ -644,15 +646,15 @@ byClass(settings, "dsc-num")[0].props.onChange({ target: { value: "abc" } });
 settings = render(Settings);
 check("a non-numeric countdown falls back", byClass(settings, "dsc-num")[0].props.value === "5", byClass(settings, "dsc-num")[0].props.value);
 
-const chips = byClass(settings, "dsc-chip");
+const chips = glyphChips(settings);
 check("every glyph is offered", chips.length === 3, chips.length);
 check("the glyph chips are labelled", chips.map(textOf).join(",") === "电源,重启,停止", chips.map(textOf).join(","));
 check("the current glyph is marked", chips[0].props["data-active"] === "true", chips[0].props["data-active"]);
 
 chips[1].props.onClick();
 settings = render(Settings);
-check("picking a glyph marks it", byClass(settings, "dsc-chip")[1].props["data-active"] === "true", byClass(settings, "dsc-chip")[1].props["data-active"]);
-check("only one glyph is marked", byClass(settings, "dsc-chip").filter((chip) => chip.props["data-active"] === "true").length === 1, "marks");
+check("picking a glyph marks it", glyphChips(settings)[1].props["data-active"] === "true", glyphChips(settings)[1].props["data-active"]);
+check("only one glyph is marked", glyphChips(settings).filter((chip) => chip.props["data-active"] === "true").length === 1, "marks");
 
 // The collapsed panel reads the same preference, so the corner icon changes.
 render(Panel);
@@ -684,7 +686,7 @@ globalThis.FileReader = class {
 firstFileInput.props.onChange({ target: { files: [{ type: "image/png", size: 4, dataUrl: iconDataUrl }], value: "C:\\icon.png" } });
 settings = render(Settings);
 check("the uploaded icon is selected", store.get("dsh-service-panel/prefs").includes('"icon":"custom"'), store.get("dsh-service-panel/prefs"));
-check("the custom chip appears", byClass(settings, "dsc-chip").length === 4 && textOf(byClass(settings, "dsc-chip")[3]) === "自定义", byClass(settings, "dsc-chip").map(textOf).join(","));
+check("the custom chip appears", glyphChips(settings).length === 4 && textOf(glyphChips(settings)[3]) === "自定义", glyphChips(settings).map(textOf).join(","));
 check("the custom chip is active", byClass(settings, "dsc-chip-custom")[0].props["data-active"] === "true", byClass(settings, "dsc-chip-custom")[0].props["data-active"]);
 check("the preview shows the upload", byClass(settings, "dsc-icon-preview")[0].props.src === iconDataUrl, byClass(settings, "dsc-icon-preview")[0].props.src);
 check("the upload control switches to replace", textOf(byClass(settings, "dsc-icon-upload")[0]) === "更换图标", textOf(settings));
@@ -708,8 +710,8 @@ check("the corner button shows the uploaded image", customImage !== undefined &&
 
 byClass(settings, "dsc-icon-reset")[0].props.onClick();
 settings = render(Settings);
-check("reset removes the custom chip", byClass(settings, "dsc-chip").length === 3, byClass(settings, "dsc-chip").length);
-check("reset restores the power glyph", byClass(settings, "dsc-chip")[0].props["data-active"] === "true", byClass(settings, "dsc-chip")[0].props["data-active"]);
+check("reset removes the custom chip", glyphChips(settings).length === 3, glyphChips(settings).length);
+check("reset restores the power glyph", glyphChips(settings)[0].props["data-active"] === "true", glyphChips(settings)[0].props["data-active"]);
 check("reset is confirmed", textOf(settings).includes("已恢复默认图标"), textOf(settings));
 check("reset clears the stored image", store.get("dsh-service-panel/prefs").includes('"customIcon":""'), store.get("dsh-service-panel/prefs"));
 
@@ -761,6 +763,21 @@ await settle();
 const hiddenView = renderComponent(Panel, petProps);
 check("the corner button hides when the pet menu is ready", hiddenView === null, hiddenView && hiddenView.type);
 
+// The master switch is not a reset button: turning the pet menu off and on
+// must keep "open from the pet only" instead of silently clearing it.
+byRole(settings, "pet-menu").props.onClick();
+settings = render(Settings);
+check("the master switch can be turned off with pet-only on", byRole(settings, "pet-menu").props["data-on"] === "false", "off");
+check("pet-only survives the master switch", JSON.parse(store.get("dsh-service-panel/prefs")).petOnly === true, store.get("dsh-service-panel/prefs"));
+byRole(settings, "pet-menu").props.onClick();
+settings = render(Settings);
+check("pet-only is on again with the menu", textOf(byRole(settings, "pet-only")) === "已开启", textOf(byRole(settings, "pet-only")));
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+const masterRoundTripView = renderComponent(Panel, petProps);
+check("the button stays hidden after the master switch round trip", masterRoundTripView === null, masterRoundTripView && masterRoundTripView.type);
+
 // A desktop-only pet has no web root at all: the registration answer, not
 // the DOM, decides readiness.
 petRootNode = null;
@@ -781,11 +798,66 @@ const actionRow = byClass(petOpenView, "dsc-row").find((r) => textOf(r).includes
 const actionValue = actionRow && byClass(actionRow, "dsc-value")[0];
 check("action rows carry no stringified tooltip", actionValue !== undefined && actionValue.props.title === undefined, actionValue && actionValue.props.title);
 
+// The pet client is on the page but the menu route fails: the user's choice
+// still wins. The settings page remains the way back.
+petMenuRouteOk = false;
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+const failedMenuView = renderComponent(Panel, petProps);
+check("pet-only hides the button when the pet is present but registration fails", failedMenuView === null, failedMenuView && failedMenuView.type);
+petMenuRouteOk = true;
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+
 // --- pet quick actions -------------------------------------------------------
 // The menu registers independent items; a destructive one is only step one —
 // it arms the panel's inline confirmation instead of running directly.
 const lastLabels = petRegistrations[petRegistrations.length - 1];
 check("the pet menu registers the quick actions", Array.isArray(lastLabels) && lastLabels.join("|") === "服务控制|重启服务|停止服务|检查更新", JSON.stringify(lastLabels));
+
+// --- pet menu items are individually selectable -----------------------------
+check("the pet menu lists its four items", ["panel", "restart", "stop", "update"].every((name) => byRole(settings, "pet-item-" + name) !== null), textOf(settings));
+check("every item starts on", ["panel", "restart", "stop", "update"].every((name) => byRole(settings, "pet-item-" + name).props["data-active"] === "true"), "defaults");
+
+byRole(settings, "pet-item-update").props.onClick();
+settings = render(Settings);
+check("an item can be turned off", byRole(settings, "pet-item-update").props["data-active"] === "false", byRole(settings, "pet-item-update").props["data-active"]);
+check("the item choice is stored", store.get("dsh-service-panel/prefs").includes('"update":false'), store.get("dsh-service-panel/prefs"));
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+const withoutUpdate = petRegistrations[petRegistrations.length - 1];
+check("the registration omits the item turned off", Array.isArray(withoutUpdate) && withoutUpdate.join("|") === "服务控制|重启服务|停止服务", JSON.stringify(withoutUpdate));
+
+["panel", "restart", "stop"].forEach(function (name) {
+	byRole(settings, "pet-item-" + name).props.onClick();
+	settings = render(Settings);
+});
+check("every item can be turned off", ["panel", "restart", "stop", "update"].every((name) => byRole(settings, "pet-item-" + name).props["data-active"] === "false"), "all off");
+check("an empty selection clears pet-only", JSON.parse(store.get("dsh-service-panel/prefs")).petOnly === false, store.get("dsh-service-panel/prefs"));
+check("an empty selection is explained", textOf(settings).includes("四项都关闭时"), textOf(settings));
+check("the pet-only row hides with no items", byRole(settings, "pet-only") === null, byRole(settings, "pet-only") && byRole(settings, "pet-only").props.className);
+const postsBeforeEmpty = petRegistrations.length;
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+check("an empty selection registers nothing", petRegistrations.length === postsBeforeEmpty, petRegistrations.length - postsBeforeEmpty);
+
+// Restore the defaults so the quick-action checks below still have a menu.
+["panel", "restart", "stop", "update"].forEach(function (name) {
+	byRole(settings, "pet-item-" + name).props.onClick();
+	settings = render(Settings);
+});
+check("the menu can be restored", byRole(settings, "pet-item-update").props["data-active"] === "true", "restored");
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
 
 petClicks = 1;
 petClickLabel = "重启服务";
@@ -1296,7 +1368,7 @@ render(hostSettings);
 await settle();
 let hostPage = render(hostSettings);
 
-check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 13, byClass(hostPage, "dsc-set-row").length);
+check("the host rows appear when the host reports them", byClass(hostPage, "dsc-set-row").length === 14, byClass(hostPage, "dsc-set-row").length);
 check("the update channel is named", textOf(hostPage).includes("更新通道"), textOf(hostPage));
 check("the pin row is named", textOf(hostPage).includes("锁定版本"), textOf(hostPage));
 
@@ -1532,7 +1604,7 @@ const recurringRowOf = (page) => byClass(page, "dsc-set-row").filter((item) => t
 let recurringRow = recurringRowOf(hostPage);
 check("the recurring row is offered", recurringRow !== undefined, textOf(hostPage));
 check("the recurring row stacks its controls under the text", String(recurringRow.props.className || "").split(/\s+/).includes("dsc-set-row-stack"), recurringRow.props.className);
-check("the host page grows one more row", byClass(hostPage, "dsc-set-row").length === 13, byClass(hostPage, "dsc-set-row").length);
+check("the host page grows one more row", byClass(hostPage, "dsc-set-row").length === 14, byClass(hostPage, "dsc-set-row").length);
 check("the row offers daily and weekly", byClass(recurringRow, "dsc-chip").length === 2, byClass(recurringRow, "dsc-chip").map(textOf).join(","));
 check("no weekday is shown before weekly is picked", textOf(recurringRow).includes("周一") === false, textOf(recurringRow));
 check("the row starts at 03:00", byClass(recurringRow, "dsc-time")[0].props.value === "03:00", byClass(recurringRow, "dsc-time")[0].props.value);
