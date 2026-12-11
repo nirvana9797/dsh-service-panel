@@ -229,6 +229,17 @@ const disabled = await call("set-autostart", { enabled: false });
 check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
 check("the host deletes the entry", existsSync(autostartPath()) === false, autostartPath());
 
+// The relaunch helper appends --no-open to its own relaunch, so a host running
+// from a panel restart has that flag in its command line. Enabling autostart in
+// that session must still open the page at login: the flag was ours, not the
+// user's choice, and the panel's default is "open".
+process.argv.push("--no-open");
+const afterRestartFlag = await call("set-autostart", { enabled: true });
+process.argv.pop();
+check("a helper-injected --no-open keeps the login page", afterRestartFlag.ok === true && afterRestartFlag.autostart.openBrowser === true, JSON.stringify(afterRestartFlag.autostart));
+check("no --no-open is written for that default", typeof afterRestartFlag.autostart.command === "string" && afterRestartFlag.autostart.command.includes("--no-open") === false, afterRestartFlag.autostart.command);
+await call("set-autostart", { enabled: false });
+
 // --- postponing an armed restart ---------------------------------------------
 const postponeEmpty = await call("postpone-restart", {});
 check("postpone refuses when nothing is scheduled", postponeEmpty.ok === false && postponeEmpty.error.code === "nothing-scheduled", JSON.stringify(postponeEmpty));
