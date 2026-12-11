@@ -516,6 +516,15 @@ server.scheduledStop = { dueAt: "2026-12-03T10:55:00.000Z", mode: "delay", waitF
 await refresh();
 card = render();
 check("a scheduled stop is shown as a row", textOf(card).includes("定时关闭"), textOf(card));
+{
+	const escape = listeners.get("keydown");
+	if (typeof escape === "function") escape({ key: "Escape" });
+	const tip = textOf(render());
+	check("the collapsed tip names the scheduled stop", /定时关闭 · \d{2}:\d{2}:\d{2}/.test(tip), tip);
+	openCard();
+	await settle();
+	render();
+}
 const cancelScheduled = findByText(card, "取消定时关闭");
 check("a scheduled stop can be cancelled", cancelScheduled !== null, textOf(card));
 cancelScheduled.props.onClick();
@@ -529,6 +538,15 @@ card = render();
 const idleStopText = textOf(card);
 check("an idle-pending stop says it waits for the work to finish", idleStopText.includes("任务全部结束后会自动关闭服务"), idleStopText);
 check("an idle-pending stop does not claim zero tasks", idleStopText.includes("0 个任务") === false, idleStopText);
+{
+	const escape = listeners.get("keydown");
+	if (typeof escape === "function") escape({ key: "Escape" });
+	const tip = textOf(render());
+	check("the collapsed tip explains the idle wait", tip.includes("任务全部结束后自动关闭"), tip);
+	openCard();
+	await settle();
+	render();
+}
 server.scheduledStop = null;
 await refresh();
 
@@ -561,6 +579,15 @@ server.scheduledRestart = { dueAt: "2026-12-03T11:30:00.000Z", force: false, tri
 await refresh();
 card = render();
 check("a scheduled restart is shown as a row", textOf(card).includes("定时重启"), textOf(card));
+{
+	const escape = listeners.get("keydown");
+	if (typeof escape === "function") escape({ key: "Escape" });
+	const tip = textOf(render());
+	check("the collapsed tip names the scheduled restart", /定时重启 · \d{2}:\d{2}:\d{2}/.test(tip), tip);
+	openCard();
+	await settle();
+	render();
+}
 check("a scheduled restart hides the restart buttons", findByText(card, "重启服务") === null, textOf(card));
 const cancelLater = findByText(card, "取消定时重启");
 check("a scheduled restart can be cancelled", cancelLater !== null, textOf(card));

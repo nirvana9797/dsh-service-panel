@@ -273,6 +273,8 @@ check("the corner button takes an accent hook", /\.dsc-icon\{[^}]*color:var\(--d
 check("a custom icon image fills the corner button", /\.dsc-icon-img\{[^}]*object-fit:cover/.test(pluginCss), pluginCss.slice(0, 300));
 check("the icon file input stays hidden", pluginCss.includes(".dsc-icon-file{display:none}"), pluginCss.slice(0, 300));
 check("the icon preview is a rounded thumbnail", /\.dsc-icon-preview\{[^}]*border-radius:7px/.test(pluginCss), pluginCss.slice(0, 300));
+check("the embedded root sits in the pane flow", pluginCss.includes(".dsc-root-embedded{position:static"), pluginCss.slice(0, 300));
+check("the embedded card fills its pane", /\.dsc-card\[data-embedded='true'\]\{[^}]*width:100%/.test(pluginCss) && /\.dsc-card\[data-embedded='true'\]\{[^}]*max-height:none/.test(pluginCss), pluginCss.slice(0, 300));
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));

@@ -93,6 +93,7 @@ The "History" row on the panel lays the records from `history.json` out as a tab
 - "Copy JSON" puts the current page plus `exportedAt` on the clipboard — enough for an issue or an archive
 - With many records the list scrolls inside the card (at most 320px or half the screen), so the card never outgrows the viewport: the title bar is pinned to the top of the card and **"Collapse" is always clickable** — 26 records will not push the panel off-screen
 - Records from another day carry the date (`12-03 09:12`), so a three-day-old "result unknown · 1 second" is not mistaken for something that just happened
+- Timer-fired records carry their **due time** ("due 03:00"), so a 3 AM recurring restart is not mistaken for a manual one
 - **"Succeeded" means it actually came up**: a record whose request was accepted (`ok: true`) but which never came up still counts as failed
 
 ### Log viewer
@@ -217,6 +218,15 @@ When a newer version exists it says "New version x → y found" and points to th
 - A write failure (e.g. a read-only Startup folder) is explained inline in the settings page and the switch keeps its previous state
 - The switch has **three states**: "Reading…" before the host answers, "State unknown, click to retry" when the read fails — "not read" is never drawn as "off"
 
+### Sidebar tab (dsh-better-sidebar)
+
+With **dsh-better-sidebar** installed, the panel also registers itself as a "Service control" sidebar tab (`dsh-service-panel:service`):
+
+- It is the **same card** the corner button opens: status, restart / stop, update check, logs, history and self-check all work, always expanded
+- Optional dependency: without the sidebar plugin everything stays as it was (corner button only); the tab is disposed when the sidebar goes away
+- While the tab is not the active one it **pauses polling** and refreshes once when you switch back
+- To hide it, disable the tab in the sidebar's own settings — no configuration of this plugin is needed
+
 ### Collapsing the panel
 
 Three ways to collapse the panel back to just the icon:
@@ -225,7 +235,9 @@ Three ways to collapse the panel back to just the icon:
 - Click **anywhere outside** the card (the host page, another plugin's buttons — anything counts)
 - Press **Esc**
 
-Clicks inside the card do not collapse it by mistake.
+Clicks inside the card do not collapse it by mistake. Besides status and port, the collapsed tooltip grows a line when a timer is armed — **"Restart scheduled · due time" / "Stop scheduled · due time"** (an idle-waiting stop reads "Stops once all work finishes") — so you know when the service will act without expanding.
+
+Preferences (icon, accent, pet menu, …) live in the browser's localStorage and **sync across open tabs instantly**: a change on the settings page reaches every other tab's corner button without a reload.
 
 ### Language
 
@@ -307,7 +319,7 @@ macOS branches can be verified without a Mac: `darwin-autostart.mjs` runs the re
 | Suite | Coverage |
 | --- | --- |
 | `client-smoke.mjs` | Collapse/expand rendering, minus icon, click-outside collapse, Chinese/English copy |
-| `ui-behavior.mjs` | Esc / touch collapse, two-step confirmation and cancel, uptime, **memory / CPU rows**, offline state, **safety gate blocking and forcing through**, **delayed and idle-waiting stop**, **cancel scheduled stop**, **failure diagnosis and consecutive failures**, **reporting the current view**, **pre-upgrade plugin incompatibility warning and choice**, button colours, **card staying inside the viewport / title bar always present / history list scrolling internally**, dictionary key parity |
+| `ui-behavior.mjs` | Esc / touch collapse, two-step confirmation and cancel, uptime, **memory / CPU rows**, offline state, **safety gate blocking and forcing through**, **delayed and idle-waiting stop**, **cancel scheduled stop**, **failure diagnosis and consecutive failures**, **reporting the current view**, **pre-upgrade plugin incompatibility warning and choice**, button colours, **card staying inside the viewport / title bar always present / history list scrolling internally**, **collapsed tooltip naming an armed timer (restart / stop / idle wait)**, dictionary key parity |
 | `activity-unit.mjs` | Activity probe: running agent / running·stopping job counted, completed and idle not counted, no blocking when the services are missing |
 | `history-unit.mjs` | History settling, the diagnostic mapping for every failure code, consecutive failure count, whitelist projection, record cap, **log labels not treated as timestamps**, **in-progress restarts / scheduled stops not settled early**, old plan cleanup, **paging / filtering by result and action / statistics (accepted but failed is not a success) / reading a page does not settle**, **unsettled records older than a day stop waiting for a reused pid** |
 | `safety-gate.mjs` | Real child process running the real plugin: restart/stop refused, `force` allowed, delayed stop, idle-waiting stop, idle timeout **cancels** instead of force-killing |
@@ -315,7 +327,7 @@ macOS branches can be verified without a Mac: `darwin-autostart.mjs` runs the re
 | `progress-page-unit.mjs` | Progress page and local server: page 200 / HTML, status phases and readyUrl, log path, unknown path 404, port released after close |
 | `host-smoke.mjs` | HTTP gate: method, body limit (413 without destroying the connection), malformed JSON, 401/403, unknown endpoint, failure paths of both update checks, **plugin compatibility probe before an upgrade**, **resource and log directory fields of status**, **diagnostics endpoint**, **daily / weekly restart read, write and invalid input**, **diagnostics bundle (ZIP header, base64 length, path on disk)** |
 | `browser-unit.mjs` | Browser launch command: Windows does not go through cmd.exe, `&` and the token in the URL are preserved; macOS / Linux branches |
-| `settings-unit.mjs` | Three-platform autostart file generation and refusal (`.cmd` / `.plist` / `.desktop`), the `set-autostart` endpoint, reading and writing the twelve settings rows (six preferences + log directory + diagnostics copy + log file + channel + pin + rollback) and their failure messages, **channel switching and pinned version (including no request for an invalid version)**, **two-step rollback confirmation**, **log viewer list / body / back**, **history rows with dates across days**, **self-check report (nine probes / summary / re-run / notice when the host does not support it)**, **restart history list (filter / statistics / copy JSON / empty history)**, **autostart three states (reading / unknown retryable / on and off)**, **the sub-switch for opening the browser at startup (`--no-open` added and removed in the command)**, **icons drawing only a glyph, custom icon upload (type / size validation, preview, reset, corner rendering), theme plugin primary colour taking over**, **desktop pet menu (settings row, fixed position, opening from the menu, hiding and restoring the button)**, **Star link, always-visible version pill and clicking it runs a self-check**, **opening the log directory**, **copying diagnostics to the clipboard**, **daily / weekly restart (daily·weekly switching, weekdays, no request for an invalid time, apply and clear)**, **diagnostics bundle (host path when the page cannot download, failure notice)** |
+| `settings-unit.mjs` | Three-platform autostart file generation and refusal (`.cmd` / `.plist` / `.desktop`), the `set-autostart` endpoint, reading and writing the twelve settings rows (six preferences + log directory + diagnostics copy + log file + channel + pin + rollback) and their failure messages, **channel switching and pinned version (including no request for an invalid version)**, **two-step rollback confirmation**, **log viewer list / body / back**, **history rows with dates across days**, **self-check report (nine probes / summary / re-run / notice when the host does not support it)**, **restart history list (filter / statistics / copy JSON / empty history)**, **autostart three states (reading / unknown retryable / on and off)**, **the sub-switch for opening the browser at startup (`--no-open` added and removed in the command)**, **icons drawing only a glyph, custom icon upload (type / size validation, preview, reset, corner rendering), theme plugin primary colour taking over**, **desktop pet menu (settings row, fixed position, opening from the menu, hiding and restoring the button)**, **Star link, always-visible version pill and clicking it runs a self-check**, **opening the log directory**, **copying diagnostics to the clipboard**, **daily / weekly restart (daily·weekly switching, weekdays, no request for an invalid time, apply and clear)**, **diagnostics bundle (host path when the page cannot download, failure notice)**, **cross-tab preference sync (storage event, unrelated keys ignored, listener cleanup)**, **better-sidebar tab (registration contract, embedded rendering, no collapse control, disposer)** |
 | `darwin-autostart.mjs` | Full macOS LaunchAgent flow: path, XML escaping, `--no-open` round trip, a single file, deletion; on a real Mac it also runs `plutil -lint` |
 | `plugin-compat-unit.mjs` | DSH compatibility probe for installed plugins: semver ranges (`^` / `~` / `||` / hyphen / prerelease), `engines.dsh` vs `peerDependencies` priority, missing manifest skipped, error paths |
 | `logs-unit.mjs` | Log listing and reading: both sources, newest-first by mtime, id resolution, path traversal refused, 128 KB truncation dropping a partial line, missing file error code, **the file growing during the read still stays under the cap** |

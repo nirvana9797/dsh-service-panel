@@ -257,10 +257,17 @@ const documentStub = {
 	removeEventListener() {}
 };
 let copiedText = "";
+const windowListeners = new Map();
 const windowStub = {
 	__ModuleLoader__: { load(registered) { entry = registered; } },
-	addEventListener() {},
-	removeEventListener() {},
+	addEventListener(type, listener) {
+		if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+		windowListeners.get(type).add(listener);
+	},
+	removeEventListener(type, listener) {
+		const set = windowListeners.get(type);
+		if (set) set.delete(listener);
+	},
 	innerWidth: 1440,
 	innerHeight: 900,
 	navigator: {
@@ -395,6 +402,18 @@ const api = entry.factory((name) => {
 
 let Panel = null;
 let Settings = null;
+// dsh-better-sidebar stub: capture the tab descriptor the panel registers and
+// the disposer cordis would call on fiber disposal.
+let sidebarDescriptor = null;
+let sidebarDispose = null;
+let sidebarDisposed = false;
+const betterSidebarStub = {
+	registerTab(descriptor) {
+		sidebarDescriptor = descriptor;
+		sidebarDispose = () => { sidebarDisposed = true; };
+		return sidebarDispose;
+	}
+};
 api.apply({
 	slots: {
 		inject(name, factory) {
@@ -405,6 +424,10 @@ api.apply({
 			else Panel = component;
 			return () => {};
 		}
+	},
+	inject(names, callback) {
+		if (Array.isArray(names) && names.includes("betterSidebar")) return callback({ betterSidebar: betterSidebarStub });
+		return undefined;
 	}
 });
 check("both surfaces are registered", typeof Panel === "function" && typeof Settings === "function", typeof Panel + "/" + typeof Settings);
@@ -693,6 +716,61 @@ await settle();
 const fallbackView = renderComponent(Panel, {});
 check("the button returns when no pet is detected", byClass(fallbackView, "dsc-icon").length === 1, byClass(fallbackView, "dsc-icon").length);
 
+// --- cross-tab preference sync ----------------------------------------------
+// Another tab writes the same localStorage key; the storage event (which never
+// fires in the writing tab) must update this tab's corner button without a reload.
+const prefsKey = "dsh-service-panel/prefs";
+const otherTabPrefs = JSON.parse(store.get(prefsKey));
+otherTabPrefs.icon = "custom";
+otherTabPrefs.customIcon = iconDataUrl;
+store.set(prefsKey, JSON.stringify(otherTabPrefs));
+for (const listener of Array.from(windowListeners.get("storage") || [])) listener({ key: prefsKey });
+const syncedView = renderComponent(Panel, {});
+const syncedImage = byClass(syncedView, "dsc-icon-img")[0];
+check("a cross-tab icon change reaches the corner button", syncedImage !== undefined && syncedImage.props.src === iconDataUrl, syncedImage && syncedImage.props.src);
+// An unrelated storage key must not trigger a re-read: the store now holds the
+// power glyph again, but the button keeps the custom icon until the right key fires.
+store.set(prefsKey, JSON.stringify(Object.assign({}, otherTabPrefs, { icon: "power", customIcon: "" })));
+for (const listener of Array.from(windowListeners.get("storage") || [])) listener({ key: "someone-else/key" });
+const unrelatedView = renderComponent(Panel, {});
+check("an unrelated storage key is ignored", byClass(unrelatedView, "dsc-icon-img").length === 1, byClass(unrelatedView, "dsc-icon-img").length);
+for (const listener of Array.from(windowListeners.get("storage") || [])) listener({ key: prefsKey });
+const restoredView = renderComponent(Panel, {});
+check("the right key restores the stored glyph", byClass(restoredView, "dsc-icon-img").length === 0, byClass(restoredView, "dsc-icon-img").length);
+for (const cleanup of effectCleanups) cleanup();
+effectCleanups = [];
+check("the storage listener is removed on cleanup", (windowListeners.get("storage") || new Set()).size === 0, (windowListeners.get("storage") || new Set()).size);
+
+// --- the better-sidebar tab --------------------------------------------------
+check("the sidebar tab is registered", sidebarDescriptor !== null && sidebarDescriptor.id === "dsh-service-panel:service", sidebarDescriptor && sidebarDescriptor.id);
+check("the sidebar tab is single-instance", sidebarDescriptor !== null && sidebarDescriptor.single === true, sidebarDescriptor && sidebarDescriptor.single);
+check("the sidebar tab title follows the language", typeof sidebarDescriptor.title === "function" && sidebarDescriptor.title() === "服务控制", sidebarDescriptor && sidebarDescriptor.title);
+check("the sidebar tab describes itself", typeof sidebarDescriptor.description === "function" && sidebarDescriptor.description() === "重启 / 关闭服务，检查与安装更新", sidebarDescriptor && sidebarDescriptor.description);
+const sidebarIcon = sidebarDescriptor.icon(16);
+const sidebarIconTree = sidebarIcon.type(sidebarIcon.props);
+check("the sidebar tab icon is a sized glyph", sidebarIconTree !== null && sidebarIconTree.type === "svg" && sidebarIconTree.props.width === 16, sidebarIconTree && sidebarIconTree.props);
+const tabElement = sidebarDescriptor.component({ visible: true, ctx: {}, tab: { id: "t1" } });
+// The stub keeps hook state per component: the embedded mount must start fresh,
+// exactly as a second React root would, instead of inheriting the overlay's open=false.
+hookStores.delete(tabElement.type);
+renderComponent(tabElement.type, tabElement.props);
+await settle();
+const embeddedView = renderComponent(tabElement.type, tabElement.props);
+const embeddedCard = byClass(embeddedView, "dsc-card")[0];
+check("the embedded card marks itself", embeddedCard !== undefined && embeddedCard.props["data-embedded"] === "true", embeddedCard && embeddedCard.props);
+check("the embedded card is not a modal dialog", embeddedCard !== undefined && embeddedCard.props.role === undefined && embeddedCard.props["aria-modal"] === undefined, embeddedCard && embeddedCard.props);
+check("the embedded root loses the corner positioning", String(embeddedView.props.className).includes("dsc-root-embedded"), embeddedView.props.className);
+check("the embedded card has no collapse control", byClass(embeddedView, "dsc-close").length === 0, byClass(embeddedView, "dsc-close").length);
+check("the embedded card has no corner button", byClass(embeddedView, "dsc-icon").length === 0, byClass(embeddedView, "dsc-icon").length);
+check("the embedded card shows the live status", textOf(embeddedView).includes("运行中"), textOf(embeddedView));
+check("the embedded card offers the restart action", buttonWithText(embeddedView, "重启服务") !== null, textOf(embeddedView));
+sidebarDispose();
+check("the tab disposer is wired", sidebarDisposed === true, sidebarDisposed);
+// Leave the overlay panel mounted collapsed again for the sections below.
+hookStores.delete(tabElement.type);
+render(Panel);
+await settle();
+
 // A host that refuses the write is reported instead of swallowed.
 const failing = async function (url, init) {
 	const body = JSON.parse(init.body);
@@ -911,7 +989,7 @@ const hostState = {
 	],
 	failSelfCheck: null,
 	history: [
-		{ id: "h2", at: "2026-12-07T09:00:00.000Z", action: "restart", trigger: "manual", ok: true, outcome: "relaunched", durationMs: 2000, port: 18082, version: "0.4.4", update: "0.4.4", fromVersion: "0.4.3" },
+		{ id: "h2", at: "2026-12-07T09:00:00.000Z", action: "restart", trigger: "manual", ok: true, outcome: "relaunched", durationMs: 2000, port: 18082, version: "0.4.4", update: "0.4.4", fromVersion: "0.4.3", dueAt: "2026-12-07T09:00:00.000Z" },
 		{ id: "h1", at: "2026-12-06T09:00:00.000Z", action: "restart", trigger: "watchdog", ok: true, outcome: "failed", errorCode: "relaunch-failed", durationMs: 4000, port: 18082, version: "0.4.3" }
 	]
 };
@@ -1214,6 +1292,8 @@ check("the history lists both restarts", byClass(hist, "dsc-hist").length === 2,
 check("the newest restart is first", byClass(hist, "dsc-hist")[0].props.key === "h2", byClass(hist, "dsc-hist")[0].props.key);
 const histTime = textOf(byClass(byClass(hist, "dsc-hist")[0], "dsc-hist-time")[0]);
 check("an older restart keeps its date", /^\d{2}-\d{2} \d{2}:\d{2}$/.test(histTime), histTime);
+check("a scheduled restart shows its due time", /到点 (\d{2}-\d{2} )?\d{2}:\d{2}/.test(textOf(byClass(hist, "dsc-hist")[0])), textOf(byClass(hist, "dsc-hist")[0]));
+check("an unscheduled entry has no due time", textOf(byClass(hist, "dsc-hist")[1]).includes("到点") === false, textOf(byClass(hist, "dsc-hist")[1]));
 check("the history summarises the page", textOf(hist).includes("共 2 次 · 失败 1 · 平均 3 秒"), textOf(hist));
 check("the history names outcomes", textOf(hist).includes("成功") && textOf(hist).includes("失败"), textOf(hist));
 check("the history shows the version change", textOf(hist).includes("0.4.3 → 0.4.4"), textOf(hist));
