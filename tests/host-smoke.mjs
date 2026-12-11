@@ -94,11 +94,12 @@ apply(ctx, {});
 check("handler registered", typeof handler === "function");
 check("mount logged", logs.some(([, line]) => line.includes("panel channel mounted")), logs);
 
-function makeRequest(method, url, body) {
+function makeRequest(method, url, body, headers) {
 	const req = new EventEmitter();
 	req.method = method;
 	req.url = url;
 	req.destroyed = false;
+	req.headers = headers || {};
 	req.destroy = () => {
 		req.destroyed = true;
 	};
@@ -127,9 +128,9 @@ function makeResponse() {
 	return res;
 }
 
-async function call(method, endpoint, payload, rawBody) {
+async function call(method, endpoint, payload, rawBody, headers) {
 	const body = rawBody !== undefined ? rawBody : JSON.stringify({ type: "client-request", rpcId: "r1", method: endpoint, payload: payload || {} });
-	const req = makeRequest(method, "/dsh-service-panel/" + endpoint, body);
+	const req = makeRequest(method, "/dsh-service-panel/" + endpoint, body, headers);
 	const res = makeResponse();
 	await handler(req, res);
 	return res;
@@ -352,6 +353,35 @@ check("list-history is newest first", historyPage.entries.every((entry, index) =
 const badHistoryFilter = JSON.parse((await call("POST", "list-history", { outcome: "nope" })).body).result;
 check("an unknown history filter is ignored", badHistoryFilter.ok === true && badHistoryFilter.total === historyPage.allTotal, badHistoryFilter);
 
+// --- an invalid delay is refused ---------------------------------------------
+// A negative or non-numeric delay used to fold to zero, which turned the
+// request into an immediate stop. It must be rejected instead.
+const badDelay = JSON.parse((await call("POST", "stop", { delayMs: -1 })).body).result;
+check("a negative delay is refused", badDelay.ok === false && badDelay.error.code === "invalid-delay", badDelay);
+const nanDelay = JSON.parse((await call("POST", "stop", { delayMs: "soon" })).body).result;
+check("a non-numeric delay is refused", nanDelay.ok === false && nanDelay.error.code === "invalid-delay", nanDelay);
+
+// --- missing connection service ----------------------------------------------
+// Without the connection service the route must fall back to the loopback
+// check instead of trusting every request.
+const savedConnection = ctx.connection;
+delete ctx.connection;
+const noHostRes = await call("POST", "status");
+check("a request without a host is refused", noHostRes.statusCode === 403, noHostRes.statusCode);
+const rebindingRes = await call("POST", "status", undefined, undefined, { host: "evil.example:18099" });
+check("a foreign host is refused", rebindingRes.statusCode === 403, rebindingRes.statusCode);
+const loopbackRes = await call("POST", "status", undefined, undefined, { host: "127.0.0.1:18099", origin: "http://127.0.0.1:18099" });
+check("a loopback request is allowed", loopbackRes.statusCode === 200, loopbackRes.statusCode);
+ctx.connection = savedConnection;
+
+// --- a broken connection service ---------------------------------------------
+// If the service exists but throws, the same fence must apply.
+ctx.connection = { requestRejection() { throw new Error("boom"); } };
+const brokenRes = await call("POST", "status", undefined, undefined, { host: "127.0.0.1:18099" });
+check("a throwing connection service still allows loopback", brokenRes.statusCode === 200, brokenRes.statusCode);
+const brokenForeign = await call("POST", "status", undefined, undefined, { host: "evil.example:18099" });
+check("a throwing connection service refuses a foreign host", brokenForeign.statusCode === 403, brokenForeign.statusCode);
+ctx.connection = savedConnection;
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);

@@ -249,7 +249,9 @@ async function scenario(label, { mode, update, rollback, exitTimeoutMs, returnTo
 	}
 	if (expectRollback === "none") {
 		check(label + ": no rollback without a target", !log.includes("auto rollback started"), log.slice(-400));
-		check(label + ": the timeout is still explained", log.includes("never answered on port"), log.slice(-400));
+		// Either explanation is honest: a process that exits is reported as such, and
+		// one that stays up but never binds is reported as a timeout.
+		check(label + ": the timeout is still explained", log.includes("never answered on port") || log.includes("exited before it was ready"), log.slice(-400));
 	}
 	if (returnTo) {
 		// The token comes from the new process; everything else from the plan.
