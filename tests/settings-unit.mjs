@@ -762,6 +762,12 @@ await new Promise((resolve) => setTimeout(resolve, 900));
 const petOpenView = renderComponent(Panel, petProps);
 check("the pet menu opens the panel", byClass(petOpenView, "dsc-card").length === 1, byClass(petOpenView, "dsc-card").length);
 
+// Inline action rows pass a button as the value; the tooltip must not
+// stringify the element into "[object Object]".
+const actionRow = byClass(petOpenView, "dsc-row").find((r) => textOf(r).includes("查看日志"));
+const actionValue = actionRow && byClass(actionRow, "dsc-value")[0];
+check("action rows carry no stringified tooltip", actionValue !== undefined && actionValue.props.title === undefined, actionValue && actionValue.props.title);
+
 // --- pet quick actions -------------------------------------------------------
 // The menu registers independent items; a destructive one is only step one —
 // it arms the panel's inline confirmation instead of running directly.
