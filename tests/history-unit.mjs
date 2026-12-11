@@ -212,6 +212,47 @@ check("a bracketed tag is not taken as the settle time", summary.lastRestart.set
 check("the settle time is a real timestamp", Number.isFinite(Date.parse(summary.lastRestart.settledAt)), summary.lastRestart.settledAt);
 check("a tag line still settles the duration", typeof summary.lastRestart.durationMs === "number", summary.lastRestart.durationMs);
 
+// --- the harness keeps writing to the same log after the restart ------------
+// The relaunched process inherits the helper log as its stdout, so the file can
+// be days old by the time this process settles it. The restart ends at the
+// helper's own marker, not at the last line in that file.
+reset();
+const lateStart = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+const lateEnd = new Date(lateStart.getTime() + 42000);
+const latePath = join(root, "dsh-service-panel", "late.log");
+writeFileSync(
+	latePath,
+	[
+		"[" + lateStart.toISOString() + "] helper started for pid 1 on port 18082",
+		"[" + lateEnd.toISOString() + "] helper finished",
+		"[" + new Date(Date.now() - 60000).toISOString() + "] request handled in 12ms"
+	].join("\n") + "\n",
+	"utf8"
+);
+recordEntry({ id: "l1", at: lateStart.toISOString(), action: "restart", ok: true, log: latePath });
+summary = bootSummary();
+check("later stdout does not stretch a restart", summary.lastRestart.durationMs === 42000, summary.lastRestart.durationMs);
+check("the settle time is the helper's own marker", summary.lastRestart.settledAt === lateEnd.toISOString(), summary.lastRestart.settledAt);
+
+// An abort is the end too, even when the service kept logging afterwards.
+reset();
+const abortStart = new Date(Date.now() - 2 * 60 * 60 * 1000);
+const abortEnd = new Date(abortStart.getTime() + 8000);
+const abortPath = join(root, "dsh-service-panel", "abort-tail.log");
+writeFileSync(
+	abortPath,
+	[
+		"[" + abortStart.toISOString() + "] helper started for pid 1 on port 18082",
+		"[" + abortEnd.toISOString() + "] aborted: [stop-failed] could not stop pid 1",
+		"[" + new Date().toISOString() + "] unrelated late line"
+	].join("\n") + "\n",
+	"utf8"
+);
+recordEntry({ id: "l2", at: abortStart.toISOString(), action: "restart", ok: true, log: abortPath });
+summary = bootSummary();
+check("an abort keeps its own end time", summary.lastRestart.settledAt === abortEnd.toISOString(), summary.lastRestart.settledAt);
+check("an abort keeps its short duration", summary.lastRestart.durationMs === 8000, summary.lastRestart.durationMs);
+
 // --- an entry poisoned by an older build is settled again ------------------
 reset();
 const logHeal = writeLog("heal.log", ["helper started for pid 1 on port 18082", "relaunched pid 2", "helper finished"]);
