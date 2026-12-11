@@ -203,6 +203,16 @@ summary = bootSummary();
 check("the projection is capped at ten", summary.entries.length === 10, summary.entries.length);
 check("the projection is newest first", summary.entries[0].id === "e13", summary.entries[0].id);
 
+// --- the rollback offer outlives the ten-entry projection -------------------
+reset();
+recordEntry({ id: "u1", at: new Date(Date.now() - 30 * 60000).toISOString(), action: "restart", trigger: "manual", ok: true, outcome: "relaunched", update: "0.5.0", fromVersion: "0.4.0" });
+for (let index = 0; index < 12; index += 1) {
+	recordEntry({ id: "later-" + index, at: new Date(Date.now() - (20 - index) * 60000).toISOString(), action: "stop", trigger: "manual", ok: true, outcome: "stopped" });
+}
+summary = summarizeHistory();
+check("twelve later actions still cap the projection", summary.entries.length === 10, summary.entries.length);
+check("an update older than the projection is kept for rollback", summary.updates.length === 1 && summary.updates[0].fromVersion === "0.4.0" && summary.updates[0].update === "0.5.0", summary.updates);
+
 // --- a bracketed log tag is not a timestamp --------------------------------
 reset();
 const logTag = writeLog("tag.log", ["helper started for pid 1 on port 18082", "[llm-deepseek-api-key] model listing skipped", "relaunched pid 2", "helper finished"]);
