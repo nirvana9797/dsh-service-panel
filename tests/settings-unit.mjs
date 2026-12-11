@@ -229,6 +229,26 @@ const disabled = await call("set-autostart", { enabled: false });
 check("the host turns autostart off", disabled.ok === true && disabled.autostart.enabled === false, JSON.stringify(disabled));
 check("the host deletes the entry", existsSync(autostartPath()) === false, autostartPath());
 
+// --- postponing an armed restart ---------------------------------------------
+const postponeEmpty = await call("postpone-restart", {});
+check("postpone refuses when nothing is scheduled", postponeEmpty.ok === false && postponeEmpty.error.code === "nothing-scheduled", JSON.stringify(postponeEmpty));
+const postponeBad = await call("postpone-restart", { delayMs: -5 });
+check("postpone rejects a non-positive delay", postponeBad.ok === false && postponeBad.error.code === "invalid-delay", JSON.stringify(postponeBad));
+const armedOnce = await call("schedule-restart", { delayMs: 60000 });
+check("a restart can be armed for the postpone test", armedOnce.ok === true, JSON.stringify(armedOnce));
+const pushedOnce = await call("postpone-restart", {});
+check("postpone defaults to ten minutes", pushedOnce.ok === true && Date.parse(pushedOnce.dueAt) - Date.parse(armedOnce.dueAt) === 600000, JSON.stringify(pushedOnce));
+const pushedTwice = await call("postpone-restart", { delayMs: 60000 });
+check("postpone accepts an explicit delay", pushedTwice.ok === true && Date.parse(pushedTwice.dueAt) - Date.parse(pushedOnce.dueAt) === 60000, JSON.stringify(pushedTwice));
+await call("cancel-schedule", {});
+await call("set-schedule", { schedule: { mode: "daily", at: "03:00" } });
+const planBefore = await call("get-schedule", {});
+const pushedPlan = await call("postpone-restart", { delayMs: 60000 });
+check("postpone shifts the recurring occurrence", pushedPlan.ok === true && Date.parse(pushedPlan.nextAt) - Date.parse(planBefore.nextAt) === 60000, JSON.stringify(pushedPlan));
+const planAfter = await call("get-schedule", {});
+check("postpone leaves the stored spec alone", planAfter.schedule.at === "03:00" && planAfter.nextAt === pushedPlan.nextAt, JSON.stringify(planAfter));
+await call("set-schedule", { schedule: null });
+
 // --- the settings page ------------------------------------------------------
 const code = readFileSync(join(here, "..", "lib", "client.js"), "utf8");
 
@@ -332,8 +352,18 @@ const react = {
 const diagnosticsText = "dsh-service-panel diagnostics\nplugin: 0.5.5\nharness: 0.3.0\nmemory: rss=1 heapUsed=2 heapTotal=3\n";
 const rpcCalls = [];
 const petRegistrations = [];
+const petBroadcasts = [];
 let statusActivity = null;
+let statusHistory = null;
 const fetchStub = async function (url, init) {
+	// The pet's state and broadcast routes are plain HTTP, not RPC.
+	if (url === "/dsh-pet-7340/state") {
+		return { ok: true, json: async () => ({ counter: 1, sections: {}, pets: { "pet-a": {}, "pet-b": {} } }) };
+	}
+	if (typeof url === "string" && url.indexOf("/dsh-pet-7340/broadcast") === 0) {
+		petBroadcasts.push({ url: url, body: JSON.parse(init.body) });
+		return { ok: true, json: async () => ({ ok: true }) };
+	}
 	const body = JSON.parse(init.body);
 	// The pet menu registration is a plain POST, not an RPC.
 	if (body && body.owner === "dsh-service-panel" && Array.isArray(body.labels)) {
@@ -395,6 +425,7 @@ const fetchStub = async function (url, init) {
 				argv: [],
 				pending: null,
 				activity: statusActivity,
+				history: statusHistory,
 				autostart: { supported: true, format: "cmd", enabled: false, openBrowser: true, path: "C:/Startup/dsh-service-panel.cmd", command: null }
 			}
 		};
@@ -758,6 +789,40 @@ await new Promise((resolve) => setTimeout(resolve, 900));
 const petBlockedView = renderComponent(Panel, petProps);
 check("the guarded pet restart shows the safety gate", textOf(petBlockedView).includes("仍然重启"), textOf(petBlockedView));
 statusActivity = null;
+
+// --- the pet announces a fresh restart result --------------------------------
+statusHistory = { lastRestart: { id: "say-1", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 8200, trigger: "manual" }, failureStreak: 0, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+await settle();
+check("a fresh restart result is spoken", petBroadcasts.length === 1, JSON.stringify(petBroadcasts));
+check("the bubble names the duration", petBroadcasts.length === 1 && petBroadcasts[0].body.text.includes("8.2"), JSON.stringify(petBroadcasts));
+check("the bubble targets a real pet", petBroadcasts.length === 1 && /pet=pet-[ab]$/.test(petBroadcasts[0].url), petBroadcasts[0] && petBroadcasts[0].url);
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+check("another tab does not repeat the bubble", petBroadcasts.length === 1, JSON.stringify(petBroadcasts));
+statusHistory = { lastRestart: { id: "say-2", at: new Date().toISOString(), action: "restart", outcome: "failed", durationMs: null, trigger: "manual" }, failureStreak: 1, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+await settle();
+check("a failed restart is announced too", petBroadcasts.length === 2 && petBroadcasts[1].body.text.includes("重启没成功"), JSON.stringify(petBroadcasts));
+statusHistory = { lastRestart: { id: "say-old", at: new Date(Date.now() - 600000).toISOString(), action: "restart", outcome: "relaunched", durationMs: 1000, trigger: "manual" }, failureStreak: 0, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+check("an old result is not announced", petBroadcasts.length === 2, JSON.stringify(petBroadcasts));
+statusHistory = null;
 
 petRootNode = null;
 hookStores.delete(Panel);

@@ -132,6 +132,7 @@ const server = {
 	history: null,
 	scheduledStop: null,
 	scheduledRestart: null,
+	recurring: null,
 	lastScheduledRestart: null,
 	// Set to a promise to hold a check-update response open in a test.
 	checkGate: null,
@@ -209,6 +210,17 @@ const fetchStub = async function (url, init) {
 		server.scheduledRestart = null;
 		server.lastScheduledRestart = { outcome: "cancelled", reason: "user", at: new Date().toISOString(), dueAt: "2026-12-03T11:30:00.000Z" };
 		result = { ok: true, action: "cancel-schedule", cancelled: true, message: "cancelled" };
+	} else if (body.method === "postpone-restart") {
+		const delayMs = body.payload && typeof body.payload.delayMs === "number" ? body.payload.delayMs : 600000;
+		if (server.scheduledRestart !== null) {
+			server.scheduledRestart = Object.assign({}, server.scheduledRestart, { dueAt: new Date(Date.parse(server.scheduledRestart.dueAt) + delayMs).toISOString() });
+			result = { ok: true, action: "postpone-restart", dueAt: server.scheduledRestart.dueAt };
+		} else if (server.recurring !== null && server.recurring.armed) {
+			server.recurring = Object.assign({}, server.recurring, { nextAt: new Date(Date.parse(server.recurring.nextAt) + delayMs).toISOString() });
+			result = { ok: true, action: "postpone-restart", nextAt: server.recurring.nextAt };
+		} else {
+			result = { ok: false, error: { code: "nothing-scheduled", message: "nothing is scheduled" } };
+		}
 	} else if (body.method === "restart") {
 		result = {
 			ok: true,
@@ -251,6 +263,7 @@ const fetchStub = async function (url, init) {
 				history: server.history,
 				scheduledStop: server.scheduledStop,
 				scheduledRestart: server.scheduledRestart,
+				recurring: server.recurring,
 				lastScheduledRestart: server.lastScheduledRestart,
 				lastStop: null,
 				safety: server.safety
@@ -606,6 +619,43 @@ server.lastScheduledRestart = { outcome: "cancelled", reason: "user", dueAt: "20
 await refresh();
 card = render();
 check("a user cancellation is not reported as blocked work", textOf(card).includes("到点时还有任务在运行") === false, textOf(card));
+
+// --- the warning banner counts down and offers postpone ----------------------
+server.scheduledRestart = { dueAt: new Date(Date.now() + 3600000).toISOString(), force: false, trigger: "manual" };
+server.lastScheduledRestart = null;
+await refresh();
+card = render();
+check("a distant schedule shows no warning banner", textOf(card).includes("将在") === false, textOf(card));
+server.scheduledRestart = { dueAt: new Date(Date.now() + 30000).toISOString(), force: false, trigger: "manual" };
+await refresh();
+card = render();
+check("the warning banner counts down", /将在 \d+ 秒后自动重启/.test(textOf(card)), textOf(card));
+const postponeButton = findByText(card, "推迟 10 分钟");
+check("the warning banner offers postpone", postponeButton !== null, textOf(card));
+check("the warning banner offers cancel for a one-shot", findByText(card, "取消定时重启") !== null, textOf(card));
+postponeButton.props.onClick();
+await settle();
+card = render();
+const postponeCall = rpcCalls.filter((c) => c.method === "postpone-restart").pop();
+check("postpone sends ten minutes", postponeCall !== undefined && postponeCall.payload.delayMs === 600000, JSON.stringify(postponeCall));
+check("postponing confirms the new time", textOf(card).includes("已推迟到"), textOf(card));
+check("the banner clears after postponing", /将在 \d+ 秒后自动重启/.test(textOf(card)) === false, textOf(card));
+// A recurring occurrence gets the same banner, but no cancel: the plan stays.
+server.scheduledRestart = null;
+server.recurring = { schedule: { mode: "daily", at: "03:00", weekday: null }, nextAt: new Date(Date.now() + 45000).toISOString(), description: "every day at 03:00", armed: true };
+await refresh();
+card = render();
+check("the recurring warning banner appears", /将在 \d+ 秒后自动重启/.test(textOf(card)), textOf(card));
+check("the recurring banner keeps the plan (no cancel)", findByText(card, "取消定时重启") === null, textOf(card));
+const postponeRecurring = findByText(card, "推迟 10 分钟");
+postponeRecurring.props.onClick();
+await settle();
+card = render();
+check("postponing a recurring occurrence confirms", textOf(card).includes("已推迟到"), textOf(card));
+server.recurring = null;
+server.scheduledRestart = null;
+await refresh();
+render();
 server.lastScheduledRestart = null;
 await refresh();
 
