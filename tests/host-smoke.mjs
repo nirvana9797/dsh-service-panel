@@ -165,6 +165,8 @@ check("diagnostics names versions", typeof diagText === "string" && diagText.inc
 check("diagnostics reports resources", typeof diagText === "string" && diagText.includes("memory: rss=") && diagText.includes("cpuPercent: "), diagText && diagText.slice(0, 300));
 check("diagnostics names the log folder", typeof diagText === "string" && diagText.includes("logs: " + status.logsPath), diagText && diagText.slice(0, 300));
 check("diagnostics includes history", typeof diagText === "string" && diagText.includes("history:\n"), diagText && diagText.slice(-200));
+check("diagnostics lists its actionable suggestions", typeof diagText === "string" && diagText.includes("suggestions:\n- none"), diagText && diagText.slice(-200));
+check("diagnostics returns the suggestions as data", Array.isArray(diagBody.result.suggestions), diagBody.result.suggestions);
 check("diagnostics never copies the command line", typeof diagText === "string" && !diagText.includes("argv:") && !diagText.includes('"command"') && !diagText.includes("--token"), diagText && diagText.slice(0, 200));
 check("diagnostics offers a filename", diagBody.result && diagBody.result.filename === "dsh-service-panel-diagnostics.txt", diagBody.result && diagBody.result.filename);
 

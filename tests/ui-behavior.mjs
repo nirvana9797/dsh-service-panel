@@ -696,6 +696,15 @@ check("a restart reports how long it took", textOf(card).includes("用时 45.0 �
 check("a restart reports what triggered it", textOf(card).includes("手动"), textOf(card));
 check("the diagnosis names the cause", textOf(card).includes("记录的 node 或入口路径已不存在"), textOf(card));
 check("a repeated failure shows the streak", textOf(card).includes("2"), textOf(card));
+// The host suggests opening the log folder after repeated failures; the panel
+// turns that suggestion into the same one-click action.
+const logFolderButton = findByText(card, "打开目录");
+check("a repeated failure offers the log folder", logFolderButton !== null, textOf(card));
+logFolderButton.props.onClick();
+await settle();
+check("the suggestion asks the host to open the log folder", rpcCalls.some((call) => call.method === "open-logs"), JSON.stringify(rpcCalls.map((call) => call.method)));
+card = render();
+check("the suggestion reports what happened", textOf(card).includes("已打开日志目录"), textOf(card));
 server.history = null;
 await refresh();
 render();
