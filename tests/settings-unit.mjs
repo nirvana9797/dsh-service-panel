@@ -353,6 +353,7 @@ const diagnosticsText = "dsh-service-panel diagnostics\nplugin: 0.5.5\nharness: 
 const rpcCalls = [];
 const petRegistrations = [];
 const petBroadcasts = [];
+let petMenuRouteOk = true;
 let statusActivity = null;
 let statusHistory = null;
 const fetchStub = async function (url, init) {
@@ -368,6 +369,7 @@ const fetchStub = async function (url, init) {
 	// The pet menu registration is a plain POST, not an RPC.
 	if (body && body.owner === "dsh-service-panel" && Array.isArray(body.labels)) {
 		petRegistrations.push(body.labels);
+		if (!petMenuRouteOk) return { ok: false, json: async () => ({ ok: false }) };
 		return { ok: true, json: async () => ({ ok: true }) };
 	}
 	rpcCalls.push({ method: body.method, payload: body.payload });
@@ -746,6 +748,15 @@ await settle();
 const hiddenView = renderComponent(Panel, petProps);
 check("the corner button hides when the pet menu is ready", hiddenView === null, hiddenView && hiddenView.type);
 
+// A desktop-only pet has no web root at all: the registration answer, not
+// the DOM, decides readiness.
+petRootNode = null;
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+const desktopOnlyView = renderComponent(Panel, petProps);
+check("pet-only hides the button for a desktop pet too", desktopOnlyView === null, desktopOnlyView && desktopOnlyView.type);
+
 petClicks = 1;
 await new Promise((resolve) => setTimeout(resolve, 900));
 const petOpenView = renderComponent(Panel, petProps);
@@ -825,11 +836,23 @@ check("an old result is not announced", petBroadcasts.length === 2, JSON.stringi
 statusHistory = null;
 
 petRootNode = null;
+petMenuRouteOk = false;
 hookStores.delete(Panel);
 renderComponent(Panel, {});
 await settle();
 const fallbackView = renderComponent(Panel, {});
-check("the button returns when no pet is detected", byClass(fallbackView, "dsc-icon").length === 1, byClass(fallbackView, "dsc-icon").length);
+check("the button returns when the pet host is unreachable", byClass(fallbackView, "dsc-icon").length === 1, byClass(fallbackView, "dsc-icon").length);
+petMenuRouteOk = true;
+// Later sections need the corner button back: lift pet-only again.
+const fallbackPrefs = JSON.parse(store.get("dsh-service-panel/prefs"));
+fallbackPrefs.petOnly = false;
+store.set("dsh-service-panel/prefs", JSON.stringify(fallbackPrefs));
+
+// The embedded card fills its sidebar pane with width:100%; without
+// border-box the horizontal padding would add 28px and overflow the pane.
+const cssTag = styleTags.find((tag) => tag.dataset && tag.dataset.plugin === "dsh-service-panel");
+check("the card css is border-box", cssTag !== undefined && cssTag.textContent.includes(".dsc-card{box-sizing:border-box;width:296px"), cssTag && cssTag.textContent.slice(0, 60));
+check("the embedded root stays in flow", cssTag !== undefined && cssTag.textContent.includes(".dsc-root-embedded{position:static"), cssTag && cssTag.textContent.slice(0, 60));
 
 // --- cross-tab preference sync ----------------------------------------------
 // Another tab writes the same localStorage key; the storage event (which never
