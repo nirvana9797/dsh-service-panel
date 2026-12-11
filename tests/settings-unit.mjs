@@ -331,8 +331,15 @@ const react = {
 
 const diagnosticsText = "dsh-service-panel diagnostics\nplugin: 0.5.5\nharness: 0.3.0\nmemory: rss=1 heapUsed=2 heapTotal=3\n";
 const rpcCalls = [];
+const petRegistrations = [];
+let statusActivity = null;
 const fetchStub = async function (url, init) {
 	const body = JSON.parse(init.body);
+	// The pet menu registration is a plain POST, not an RPC.
+	if (body && body.owner === "dsh-service-panel" && Array.isArray(body.labels)) {
+		petRegistrations.push(body.labels);
+		return { ok: true, json: async () => ({ ok: true }) };
+	}
 	rpcCalls.push({ method: body.method, payload: body.payload });
 	let result;
 	if (body.method === "set-autostart") {
@@ -387,6 +394,7 @@ const fetchStub = async function (url, init) {
 				profile: "web",
 				argv: [],
 				pending: null,
+				activity: statusActivity,
 				autostart: { supported: true, format: "cmd", enabled: false, openBrowser: true, path: "C:/Startup/dsh-service-panel.cmd", command: null }
 			}
 		};
@@ -679,11 +687,14 @@ check("the pet menu can be turned back on", textOf(byRole(settings, "pet-menu"))
 // occupies the same corner; it only hides once the menu route is registered.
 petRootNode = { getBoundingClientRect: () => ({ left: 1200, right: 1440, top: 720, bottom: 900, width: 240, height: 180 }) };
 let petClicks = 0;
+let petClickLabel = null;
 const petApi = {
 	menuEvents(owner) {
 		if (owner !== "dsh-service-panel") return { ok: false, events: {} };
-		const events = petClicks > 0 ? { "服务控制": "dsh-service-panel" } : {};
+		const label = petClicks > 0 ? (petClickLabel === null ? "服务控制" : petClickLabel) : null;
+		const events = label === null ? {} : { [label]: "dsh-service-panel" };
 		petClicks = 0;
+		petClickLabel = null;
 		return { ok: true, events: events };
 	}
 };
@@ -708,6 +719,45 @@ petClicks = 1;
 await new Promise((resolve) => setTimeout(resolve, 900));
 const petOpenView = renderComponent(Panel, petProps);
 check("the pet menu opens the panel", byClass(petOpenView, "dsc-card").length === 1, byClass(petOpenView, "dsc-card").length);
+
+// --- pet quick actions -------------------------------------------------------
+// The menu registers independent items; a destructive one is only step one —
+// it arms the panel's inline confirmation instead of running directly.
+const lastLabels = petRegistrations[petRegistrations.length - 1];
+check("the pet menu registers the quick actions", Array.isArray(lastLabels) && lastLabels.join("|") === "服务控制|重启服务|停止服务|检查更新", JSON.stringify(lastLabels));
+
+petClicks = 1;
+petClickLabel = "重启服务";
+await new Promise((resolve) => setTimeout(resolve, 900));
+const petRestartView = renderComponent(Panel, petProps);
+check("the pet restart item arms the inline confirmation", textOf(petRestartView).includes("确认重启"), textOf(petRestartView));
+check("the pet restart item never restarts directly", !rpcCalls.some((c) => c.method === "restart"), rpcCalls.map((c) => c.method).join(","));
+
+petClicks = 1;
+petClickLabel = "停止服务";
+await new Promise((resolve) => setTimeout(resolve, 900));
+const petStopView = renderComponent(Panel, petProps);
+check("the pet stop item arms the stop confirmation", textOf(petStopView).includes("确认关闭"), textOf(petStopView));
+check("the pet stop item never stops directly", !rpcCalls.some((c) => c.method === "stop"), rpcCalls.map((c) => c.method).join(","));
+
+const checksBefore = rpcCalls.filter((c) => c.method === "check-update").length;
+petClicks = 1;
+petClickLabel = "检查更新";
+await new Promise((resolve) => setTimeout(resolve, 900));
+renderComponent(Panel, petProps);
+check("the pet update item runs a fresh check", rpcCalls.filter((c) => c.method === "check-update").length > checksBefore, String(checksBefore));
+
+// With work running the same item lands on the safety-gate view instead.
+statusActivity = { active: true, items: [{ kind: "agent", id: "a1" }] };
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+petClicks = 1;
+petClickLabel = "重启服务";
+await new Promise((resolve) => setTimeout(resolve, 900));
+const petBlockedView = renderComponent(Panel, petProps);
+check("the guarded pet restart shows the safety gate", textOf(petBlockedView).includes("仍然重启"), textOf(petBlockedView));
+statusActivity = null;
 
 petRootNode = null;
 hookStores.delete(Panel);
