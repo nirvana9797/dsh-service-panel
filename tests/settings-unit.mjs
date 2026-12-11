@@ -236,6 +236,8 @@ const postponeBad = await call("postpone-restart", { delayMs: -5 });
 check("postpone rejects a non-positive delay", postponeBad.ok === false && postponeBad.error.code === "invalid-delay", JSON.stringify(postponeBad));
 const armedOnce = await call("schedule-restart", { delayMs: 60000 });
 check("a restart can be armed for the postpone test", armedOnce.ok === true, JSON.stringify(armedOnce));
+const armedStatus = await call("status", {});
+check("an armed restart carries the schedule trigger", armedStatus.status.scheduledRestart !== null && armedStatus.status.scheduledRestart.trigger === "schedule", JSON.stringify(armedStatus.status.scheduledRestart));
 const pushedOnce = await call("postpone-restart", {});
 check("postpone defaults to ten minutes", pushedOnce.ok === true && Date.parse(pushedOnce.dueAt) - Date.parse(armedOnce.dueAt) === 600000, JSON.stringify(pushedOnce));
 const pushedTwice = await call("postpone-restart", { delayMs: 60000 });
@@ -839,6 +841,22 @@ await settle();
 renderComponent(Panel, petProps);
 await settle();
 check("an old result is not announced", petBroadcasts.length === 2, JSON.stringify(petBroadcasts));
+// A timer-armed restart is not a manual click: the last-restart line says so.
+statusHistory = { lastRestart: { id: "say-sched", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 3000, trigger: "schedule" }, failureStreak: 0, diagnosis: null, entries: [] };
+const schedPrefs = JSON.parse(store.get("dsh-service-panel/prefs"));
+const schedPrevOnly = schedPrefs.petOnly;
+schedPrefs.petOnly = false;
+store.set("dsh-service-panel/prefs", JSON.stringify(schedPrefs));
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+const schedCollapsed = renderComponent(Panel, petProps);
+byClass(schedCollapsed, "dsc-icon")[0].props.onClick();
+await settle();
+const schedView = renderComponent(Panel, petProps);
+check("the last-restart line names the schedule trigger", textOf(schedView).includes("定时"), textOf(schedView));
+schedPrefs.petOnly = schedPrevOnly;
+store.set("dsh-service-panel/prefs", JSON.stringify(schedPrefs));
 statusHistory = null;
 
 petRootNode = null;
@@ -1442,6 +1460,12 @@ check("the history summarises the page", textOf(hist).includes("共 2 次 · 失
 check("the history names outcomes", textOf(hist).includes("成功") && textOf(hist).includes("失败"), textOf(hist));
 check("the history shows the version change", textOf(hist).includes("0.4.3 → 0.4.4"), textOf(hist));
 check("the history names the trigger", textOf(hist).includes("手动") && textOf(hist).includes("看门狗"), textOf(hist));
+hostState.history[0].trigger = "schedule";
+hist = renderComponent(historyElement.type, historyElement.props);
+hist = renderComponent(historyElement.type, historyElement.props);
+check("the history names the schedule trigger", textOf(hist).includes("定时"), textOf(hist));
+hostState.history[0].trigger = "manual";
+hist = renderComponent(historyElement.type, historyElement.props);
 
 const failedChip = byClass(hist, "dsc-chip").filter((chip) => textOf(chip) === "失败")[0];
 check("the filters cover the outcomes", byClass(hist, "dsc-chip").length === 4, byClass(hist, "dsc-chip").map(textOf).join(","));
