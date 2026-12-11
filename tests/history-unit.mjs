@@ -172,6 +172,13 @@ check("patchEntry finds the entry", patched !== null && patched.outcome === "can
 check("patchEntry persists", readHistory().entries[0].outcome === "cancelled", readHistory().entries[0]);
 check("patching an unknown id changes nothing", patchEntry("nope", { outcome: "cancelled" }) === null);
 
+// --- a scheduled restart keeps its due time in the projection ---------------
+reset();
+const dueTime = new Date(Date.now() + 60000).toISOString();
+recordEntry({ id: "r9", at: new Date().toISOString(), action: "restart", trigger: "manual", ok: true, dueAt: dueTime, log: writeLog("due.log", ["helper started for pid 1 on port 18082", "helper finished"]) });
+summary = bootSummary();
+check("a scheduled restart keeps its due time", summary.entries[0].dueAt === dueTime, summary.entries[0]);
+
 // --- a failure streak needs consecutive failures ----------------------------
 reset();
 const logFail = writeLog("fail.log", ["helper started for pid 1 on port 18082", "aborted: [stop-failed] could not stop pid 1"]);

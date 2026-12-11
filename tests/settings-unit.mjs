@@ -55,6 +55,8 @@ if (windows) {
 
 	const percent = buildCommand({ node: "C:\\100%\\node.exe", args: ["C:\\a%20b\\bin.js"], cwd: "C:\\work%dir" });
 	check("cmd escapes literal percent signs", percent.includes('"C:\\100%%\\node.exe"') && percent.includes('"C:\\a%%20b\\bin.js"') && percent.includes('cd /d "C:\\work%%dir"'), percent);
+	const percentBack = parseAutostart(percent, "cmd");
+	check("cmd reads literal percent signs back", percentBack.command.includes('"C:\\100%\\node.exe"') && percentBack.command.includes('"C:\\a%20b\\bin.js"') && percentBack.command.includes("%%") === false, percentBack.command);
 
 	const noBrowser = buildCommand({ ...launch, openBrowser: false });
 	check("the browser can be left closed", noBrowser.includes('"--no-open"'), noBrowser);
@@ -134,6 +136,8 @@ check("the desktop entry parses back", parseAutostart(desktop, "desktop").openBr
 check("the desktop entry records --no-open", parseAutostart(buildCommand({ ...posixLaunch, openBrowser: false }, "linux"), "desktop").openBrowser === false, "no-open lost");
 check("Exec quoting survives reserved characters", buildCommand({ node: "/opt/n", args: ["a b", 'c"d', "e$f"], cwd: "/t" }, "linux").includes('"c\\"d"'), buildCommand({ node: "/opt/n", args: ["a b", 'c"d', "e$f"], cwd: "/t" }, "linux"));
 check("Exec quoting doubles literal percent signs", buildCommand({ node: "/opt/100%/node", args: ["/a%20b/bin.js"], cwd: "/t" }, "linux").includes('Exec="/opt/100%%/node" "/a%%20b/bin.js"'), buildCommand({ node: "/opt/100%/node", args: ["/a%20b/bin.js"], cwd: "/t" }, "linux"));
+const desktopPercent = parseAutostart(buildCommand({ node: "/opt/100%/node", args: ["/a%20b/bin.js"], cwd: "/t" }, "linux"), "desktop");
+check("Exec reads literal percent signs back", desktopPercent.command.includes('"/opt/100%/node"') && desktopPercent.command.includes('"/a%20b/bin.js"'), desktopPercent.command);
 
 let unsupported = false;
 try {
