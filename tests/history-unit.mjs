@@ -348,6 +348,32 @@ check("old restart plans are pruned", pruned === 2, pruned);
 check("a recent restart plan is kept", existsSync(newPlan), newPlan);
 check("the history file is never pruned", existsSync(keepFile), keepFile);
 
+// --- restart logs are trimmed by size, not only by age ----------------------
+reset();
+const sizeDir = join(root, "dsh-service-panel");
+const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+for (let index = 0; index < 6; index += 1) {
+	const name = "restart-size-" + index + ".log";
+	writeFileSync(join(sizeDir, name), "x".repeat(400), "utf8");
+	const at = new Date(twoHoursAgo.getTime() + index * 1000);
+	utimesSync(join(sizeDir, name), at, at);
+}
+const trimmed = pruneRestartFiles(sizeDir, 7 * 24 * 60 * 60 * 1000, 1000);
+check("old restart logs are trimmed to the byte budget", trimmed === 4, trimmed);
+const survivingLogs = readdirSync(sizeDir).filter((name) => name.startsWith("restart-size-")).sort();
+check("the newest restart logs survive the size trim", survivingLogs.join(",") === "restart-size-4.log,restart-size-5.log", survivingLogs);
+
+// A crash loop can write several logs within the hour; none may be deleted early,
+// because one of them may still belong to a process that has just exited.
+reset();
+for (let index = 0; index < 5; index += 1) {
+	const name = "restart-fresh-" + index + ".log";
+	writeFileSync(join(sizeDir, name), "y".repeat(400), "utf8");
+	const at = new Date(Date.now() - (5 - index) * 60 * 1000);
+	utimesSync(join(sizeDir, name), at, at);
+}
+check("a log written in the last hour is never trimmed", pruneRestartFiles(sizeDir, 7 * 24 * 60 * 60 * 1000, 100) === 0, readdirSync(sizeDir));
+
 // --- the browsable page: filters, paging and stats --------------------------
 reset();
 const pageEntries = [
