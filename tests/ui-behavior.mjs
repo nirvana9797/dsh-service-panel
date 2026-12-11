@@ -134,6 +134,8 @@ const server = {
 	scheduledRestart: null,
 	recurring: null,
 	lastScheduledRestart: null,
+	lastStop: null,
+	pending: null,
 	// Set to a promise to hold a check-update response open in a test.
 	checkGate: null,
 	safety: { enabled: true }
@@ -250,7 +252,7 @@ const fetchStub = async function (url, init) {
 				cwd: "C:/work",
 				profile: "web",
 				argv: [],
-				pending: null,
+				pending: server.pending,
 				activity: {
 					checked: true,
 					active: server.active.length > 0,
@@ -265,7 +267,7 @@ const fetchStub = async function (url, init) {
 				scheduledRestart: server.scheduledRestart,
 				recurring: server.recurring,
 				lastScheduledRestart: server.lastScheduledRestart,
-				lastStop: null,
+				lastStop: server.lastStop,
 				safety: server.safety
 			}
 		};
@@ -472,6 +474,20 @@ server.online = true;
 await refresh();
 render();
 
+// --- an accepted action from another tab locks this one ---------------------
+resetPanel();
+openCard();
+await settle();
+server.pending = "restart";
+await refresh();
+card = render();
+check("a pending action from another tab is explained", textOf(card).includes("另一个标签页已发起重启或关闭"), textOf(card));
+const busyRestart = findByText(card, "重启服务");
+check("a pending action disables restart", busyRestart !== null && busyRestart.props.disabled === true, busyRestart && busyRestart.props.disabled);
+server.pending = null;
+await refresh();
+render();
+
 // --- the safety gate blocks the flow before any rpc -------------------------
 server.active = [{ kind: "agent", id: "sess-1", label: null }];
 await refresh();
@@ -562,6 +578,18 @@ check("an idle-pending stop does not claim zero tasks", idleStopText.includes("0
 }
 server.scheduledStop = null;
 await refresh();
+
+// --- a scheduled stop cancelled by live work says why -----------------------
+// The host cancels the timer instead of killing work at the due time; without a
+// line in the panel the countdown would just vanish unexplained.
+server.lastStop = { at: new Date().toISOString(), outcome: "deferred", detail: "active-work", message: "stop cancelled: 1 running agent(s) still running" };
+await refresh();
+card = render();
+check("a deferred stop explains why it did not happen", textOf(card).includes("定时关闭已取消：到点时还有任务在运行"), textOf(card));
+server.lastStop = null;
+await refresh();
+render();
+check("an old deferred stop drops out of the card", textOf(render()).includes("定时关闭已取消：到点时还有任务在运行") === false, textOf(render()));
 
 // --- a restart can be scheduled --------------------------------------------
 server.scheduledRestart = null;
