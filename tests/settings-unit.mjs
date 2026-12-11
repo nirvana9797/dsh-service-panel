@@ -1381,6 +1381,8 @@ await settle();
 viewer = renderComponent(viewerElement.type, viewerElement.props);
 check("the viewer lists the log files", textOf(viewer).includes("startup-1.log") && textOf(viewer).includes("restart-2.log"), textOf(viewer));
 check("the viewer asks the host for the list", hostCalls.some((item) => item.method === "list-logs"), JSON.stringify(hostCalls.map((call) => call.method)));
+const logSources = byClass(viewer, "dsc-log-source").map((item) => textOf(item));
+check("the viewer labels harness and restart logs", logSources.join(",") === "宿主,重启", logSources.join(","));
 
 const logItem = byClass(viewer, "dsc-log-item").filter((item) => textOf(item).includes("restart-2.log"))[0];
 check("each log is a button", logItem !== undefined && logItem.type === "button", logItem && logItem.type);
@@ -1390,6 +1392,16 @@ viewer = renderComponent(viewerElement.type, viewerElement.props);
 check("opening a log asks the host", hostCalls.some((item) => item.method === "read-log" && item.payload.id === "restart:restart-2.log"), JSON.stringify(hostCalls.filter((call) => call.method === "read-log")));
 check("the viewer shows the log text", textOf(viewer).includes("spawned pid 4242"), textOf(viewer));
 check("the log text keeps its lines", byClass(viewer, "dsc-log-body")[0] !== undefined && byClass(viewer, "dsc-log-body")[0].type === "pre", "pre");
+
+copiedText = "";
+const copyLogButton = buttonWithText(viewer, "复制");
+check("the viewer offers a copy button", copyLogButton !== null, textOf(viewer));
+// The copy button acts on the log that is on screen; the render after it is
+// what the real renderer would do, and this stub re-runs the list effect on
+// every render, so the outcome is checked without forcing another pass.
+copyLogButton.props.onClick();
+await settle();
+check("the shown log is copied verbatim", copiedText === "restarting harness\nspawned pid 4242", JSON.stringify(copiedText));
 
 const backButton = buttonWithText(viewer, "返回列表");
 check("the viewer can go back to the list", backButton !== null, textOf(viewer));
