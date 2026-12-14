@@ -89,6 +89,7 @@ const upgrade = planPluginVersions(
 );
 check("a newer compatible release is an upgrade", upgrade.status === "upgrade" && upgrade.best === "0.35.1", upgrade);
 
+
 const blocked = planPluginVersions(
 	{ name: "p", version: "0.33.0", compatible: false, declared: { "engines.dsh": LEGACY } },
 	packument("p", [["0.35.1", MODERN], ["0.34.0", MODERN]]),
@@ -398,6 +399,26 @@ const fast = await resolveVersionViaNpm("dsh-fast", "0.2.2-rc.5", {
 	npm: () => { throw new Error("the CLI must not run when the packument arrives"); }
 });
 check("a reachable registry answers from one packument", fast.ok === true && fast.resolution.version === "0.33.0" && fast.resolution.source === "packument" && fast.resolution.probes === 0, fast);
+
+// dsh-app-boot answers "compatible" with undefined while the local matcher
+// answers null. A host that resolves app-boot must not read every published
+// release as incompatible - that is exactly how the live panel lost its
+// suggestion while a plain node process found one.
+const appBootRow = planPluginVersions(
+	{ name: "q", version: "1.0.0", compatible: false, declared: { "engines.dsh": LEGACY } },
+	sidebar,
+	"0.2.2-rc.5",
+	{ evaluator: () => undefined }
+);
+check("an app-boot style evaluator still yields a suggestion", appBootRow.best === "0.35.1" && appBootRow.versions.some((item) => item.compatible === true), appBootRow);
+
+const appBootResolve = await resolveVersionViaNpm("dsh-boot", "0.2.2-rc.5", {
+	evaluator: () => undefined,
+	fetch: async () => ({ ok: true, status: 200, json: async () => fastPackument }),
+	childFetch: blockedChild,
+	npm: () => { throw new Error("the CLI must not run when the packument arrives"); }
+});
+check("the resolver accepts an app-boot style evaluator too", appBootResolve.ok === true && appBootResolve.resolution.version === "0.35.1", appBootResolve);
 
 const legacyManifests = {
 	"0.35.1": { version: "0.35.1", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } },
