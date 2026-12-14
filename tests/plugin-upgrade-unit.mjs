@@ -340,6 +340,26 @@ try {
 		}
 	}));
 	check("an install log never carries credentials", redacted.ok === true && redacted.action.log.indexOf("s3cret") === -1 && redacted.action.log.indexOf("abc123def") === -1, redacted.action && redacted.action.log);
+
+	// Two clicks arriving together must not start two installers in one profile.
+	writeInstalled("0.35.1");
+	let running = 0;
+	let peak = 0;
+	const slowOptions = Object.assign({}, applyOptions, {
+		runInstall: async () => {
+			running += 1;
+			peak = Math.max(peak, running);
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			writeInstalled("0.33.0");
+			running -= 1;
+			return { ok: true, exitCode: 0, output: "+ bad 0.33.0" };
+		}
+	});
+	const together = await Promise.all([
+		applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, slowOptions),
+		applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, slowOptions)
+	]);
+	check("a second click cannot start a second installer", peak === 1 && together.filter((item) => item.ok === true).length === 1 && together.some((item) => item.ok === false && item.error.code === "busy"), together);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

@@ -156,10 +156,10 @@ const server = {
 		checked: 4,
 		skipped: 0,
 		plugins: [
-			{ name: "dsh-legacy", version: "2.0.0", enabled: false, status: "incompatible", requirements: { "engines.dsh": ">=0.3.0" } },
+			{ name: "dsh-older", version: "2.0.0", enabled: true, declared: true, status: "incompatible", requirements: { "engines.dsh": ">=0.3.0" } },
 			{ name: "dsh-unreadable", version: null, enabled: true, status: "unreadable", requirements: {} },
-			{ name: "dsh-silent", version: "4.0.0", enabled: true, status: "undeclared", requirements: {} },
-			{ name: "dsh-compatible", version: "1.0.0", enabled: true, status: "ok", requirements: { "peerDependencies.@deepseek-ai/dsh": "^0.2.2-rc.5" } }
+			{ name: "dsh-silent", version: "4.0.0", enabled: true, declared: false, status: "ok", requirements: {} },
+			{ name: "dsh-compatible", version: "1.0.0", enabled: true, declared: true, status: "ok", requirements: { "peerDependencies.@deepseek-ai/dsh": "^0.2.2-rc.5" } }
 		]
 	},
 	active: [],
@@ -1009,7 +1009,8 @@ await settle();
 hookIndex = viewHookBase;
 const reportViewText = textOf(viewElement.type(viewElement.props));
 check("the inventory renders inline", reportViewText.includes("插件兼容性") && reportViewText.includes("仅看不兼容"), reportViewText);
-check("the inventory shows every compatibility status", ["兼容", "不兼容", "未声明", "无法读取"].every((label) => reportViewText.includes(label)), reportViewText);
+check("the inventory shows every compatibility status", ["兼容", "不兼容", "无法读取"].every((label) => reportViewText.includes(label)), reportViewText);
+check("an undeclared plugin is reported as compatible", reportViewText.includes("未声明版本要求"), reportViewText);
 check("the inventory keeps declared ranges visible", reportViewText.includes("engines.dsh: >=0.3.0") && reportViewText.includes("peerDependencies.@deepseek-ai/dsh: ^0.2.2-rc.5"), reportViewText);
 check("the inventory summary counts every row", reportViewText.includes("共 4 个插件，其中 1 个不兼容，1 个无法读取"), reportViewText);
 
@@ -1056,6 +1057,30 @@ hookIndex = viewHookBase;
 const backTree = viewElement.type(viewElement.props);
 const backPicker = findByTag(backTree, "select");
 check("choosing the running version hides the text box", backPicker !== null && backPicker.props.value === "0.2.2-rc.5" && findByTag(backTree, "input") === null, textOf(backTree));
+
+// The incompatible row can roll the plugin back without leaving the list.
+hookIndex = viewHookBase;
+const rollbackTree = viewElement.type(viewElement.props);
+const rollbackButton = findByText(rollbackTree, "回退");
+check("an incompatible row offers a direct rollback", rollbackButton !== null, textOf(rollbackTree));
+const rollbackPlanCallsBefore = rpcCalls.filter((call) => call.method === "plugin-version-plan").length;
+rollbackButton.props.onClick();
+await settle();
+const rollbackPlanCalls = rpcCalls.filter((call) => call.method === "plugin-version-plan");
+const rollbackPlanCall = rollbackPlanCalls[rollbackPlanCalls.length - 1];
+check("the rollback plans against the running version", rollbackPlanCalls.length === rollbackPlanCallsBefore + 1 && rollbackPlanCall.payload.version === "0.2.2-rc.5", JSON.stringify(rollbackPlanCall && rollbackPlanCall.payload));
+hookIndex = viewHookBase;
+const confirmTree = viewElement.type(viewElement.props);
+check("the rollback asks for a second confirmation", textOf(confirmTree).includes("回退到 1.9.0") && findByText(confirmTree, "确认回退") !== null, textOf(confirmTree));
+const applyCallsBefore = rpcCalls.filter((call) => call.method === "plugin-version-apply").length;
+findByText(confirmTree, "确认回退").props.onClick();
+await settle();
+const rollbackApplyCalls = rpcCalls.filter((call) => call.method === "plugin-version-apply");
+const rollbackApplyCall = rollbackApplyCalls[rollbackApplyCalls.length - 1];
+check("the confirmed rollback installs the suggested release", rollbackApplyCalls.length === applyCallsBefore + 1 && rollbackApplyCall.payload.name === "dsh-older" && rollbackApplyCall.payload.version === "1.9.0" && rollbackApplyCall.payload.confirm === true, JSON.stringify(rollbackApplyCall && rollbackApplyCall.payload));
+hookIndex = viewHookBase;
+const doneTree = viewElement.type(viewElement.props);
+check("the rollback reports the new version", textOf(doneTree).includes("已回退到 1.9.0"), textOf(doneTree));
 
 // A rejected target version must be explained in the panel's language instead
 // of echoing the host's English diagnostic.

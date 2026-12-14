@@ -144,10 +144,11 @@ Failures come with a plain sentence (`below the required v20`, `not enough space
 
 The "Plugin compatibility" view in Settings lists **every installed plugin**, not just the failures, with its declared DSH version range and status:
 
-- The declared range comes from `engines.dsh` first, otherwise from `@deepseek-ai/dsh*` in `peerDependencies`; plugins without a declaration are marked "Undeclared", and plugins whose manifest cannot be read are marked "Unreadable" and listed separately.
-- Statuses are "Compatible / Incompatible / Undeclared / Unreadable". Checks use the **currently running DSH version** by default; the target version is picked from a list (running / latest / custom), for example a pre-check before upgrading to `0.3.0`; a custom version must be complete, so a shorthand like `0.3` is rejected.
+- The declared range comes from `engines.dsh` first, otherwise from `@deepseek-ai/dsh*` in `peerDependencies`; a plugin that declares **nothing** counts as compatible with every version (an empty declaration cannot reject any host), and only a manifest that cannot be read is marked "Unreadable" and listed separately.
+- Statuses are "Compatible / Incompatible / Unreadable". Checks use the **currently running DSH version** by default; the target version is picked from a list (running / latest / custom), for example a pre-check before upgrading to `0.3.0`; a custom version must be complete, so a shorthand like `0.3` is rejected.
 - Incompatible plugins are named explicitly along with the range that actually rejects the target, so an upgrade or rollback immediately shows which plugin is out of step.
 - This is **read-only probing**: it never changes, installs or removes plugins, and it never blocks an update; an unreadable manifest does not fail the whole report — that plugin is simply listed on its own.
+- Every incompatible row carries a **Roll back** button: one click asks the host for the newest release of that plugin that still accepts the running DSH, and an inline second confirmation runs `pnpm add` right there, without opening the version plan first; when no release fits it says so instead of installing something older.
 
 ### Plugin version plan and rollback
 
