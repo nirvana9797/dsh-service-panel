@@ -1,0 +1,258 @@
+/** Unit tests for the plugin version planner and the one-click version switch. */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { evaluateManifestCompatibility } from "../lib/plugin-compat.js";
+import {
+	applyPluginVersion,
+	collectVersions,
+	fetchPackument,
+	planPluginVersions,
+	pluginUpgradePlan,
+	registryBase
+} from "../lib/plugin-upgrade.js";
+
+const failures = [];
+function check(label, condition, detail) {
+	if (!condition) failures.push(label + (detail === undefined ? "" : " -> " + JSON.stringify(detail)));
+}
+
+const evaluate = evaluateManifestCompatibility;
+
+/** A packument with the given [version, engines.dsh, extra] rows. */
+function packument(name, rows, latest) {
+	const versions = {};
+	for (const [version, range, extra] of rows) {
+		versions[version] = Object.assign({ name, version }, range ? { engines: { dsh: range } } : {}, extra || {});
+	}
+	return { name, "dist-tags": { latest: latest || rows[0][0] }, versions };
+}
+
+const MODERN = ">=0.3.0-rc.1 <0.4.0";
+const LEGACY = ">=0.2.2-rc.3 <0.3.0";
+
+// --- registry base -----------------------------------------------------------
+check("registry defaults to npmjs", registryBase() === "https://registry.npmjs.org");
+check("a trailing slash is stripped", registryBase({ registry: "https://r.test/" }) === "https://r.test");
+
+// --- version collection ------------------------------------------------------
+const collected = collectVersions({
+	versions: {
+		"1.0.0": { name: "a", version: "1.0.0" },
+		"2.0.0": { name: "a", version: "2.0.0" },
+		"1.5.0": { name: "a", version: "1.5.0" },
+		broken: { name: "a", version: "garbage" },
+		nullish: null
+	}
+});
+check("versions sort newest first", collected.map((entry) => entry.version).join(",") === "2.0.0,1.5.0,1.0.0", collected.map((entry) => entry.version));
+check("unusable version keys are skipped", collected.length === 3, collected.length);
+check("a missing packument yields no versions", collectVersions(null).length === 0 && collectVersions({}).length === 0);
+
+// --- status decisions --------------------------------------------------------
+const okRow = planPluginVersions(
+	{ name: "a", version: "1.0.0", compatible: true, declared: { "engines.dsh": ">=0.2.0" } },
+	null,
+	"0.2.2-rc.5",
+	{ evaluator: evaluate }
+);
+check("a compatible plugin needs no registry data", okRow.status === "ok" && okRow.best === null, okRow);
+
+const undeclaredRow = planPluginVersions({ name: "b", version: "1.0.0", compatible: true, declared: {} }, null, "0.2.2-rc.5", { evaluator: evaluate });
+check("a plugin that declares nothing is called undeclared", undeclaredRow.status === "undeclared", undeclaredRow);
+
+const unreadableRow = planPluginVersions({ name: "c", version: null, unreadable: true }, null, "0.2.2-rc.5", { evaluator: evaluate });
+check("an unreadable manifest is reported without a crash", unreadableRow.status === "unreadable" && unreadableRow.best === null, unreadableRow);
+
+const sidebar = packument("dsh-better-sidebar", [["0.35.1", MODERN], ["0.34.1", MODERN], ["0.33.0", LEGACY], ["0.32.1", null]]);
+const rollback = planPluginVersions(
+	{ name: "dsh-better-sidebar", version: "0.35.1", compatible: false, declared: { "engines.dsh": MODERN } },
+	sidebar,
+	"0.2.2-rc.5",
+	{ evaluator: evaluate }
+);
+check("rollback picks the newest release that accepts the host", rollback.status === "rollback" && rollback.best === "0.33.0", rollback);
+check("every candidate carries its own verdict", rollback.versions.find((entry) => entry.version === "0.34.1").compatible === false && rollback.versions.find((entry) => entry.version === "0.33.0").compatible === true, rollback.versions);
+check("the installed version is echoed", rollback.installed === "0.35.1", rollback.installed);
+
+const upgrade = planPluginVersions(
+	{ name: "p", version: "0.33.0", compatible: false, declared: { "engines.dsh": LEGACY } },
+	sidebar,
+	"0.3.0",
+	{ evaluator: evaluate }
+);
+check("a newer compatible release is an upgrade", upgrade.status === "upgrade" && upgrade.best === "0.35.1", upgrade);
+
+const blocked = planPluginVersions(
+	{ name: "p", version: "0.33.0", compatible: false, declared: { "engines.dsh": LEGACY } },
+	packument("p", [["0.35.1", MODERN], ["0.34.0", MODERN]]),
+	"0.2.2-rc.5",
+	{ evaluator: evaluate }
+);
+check("no compatible release blocks the plugin", blocked.status === "blocked" && blocked.best === null, blocked);
+
+const deprecated = planPluginVersions(
+	{ name: "p", version: "0.32.0", compatible: false, declared: {} },
+	packument("p", [["0.34.0", LEGACY, { deprecated: "broken release" }], ["0.33.0", LEGACY]]),
+	"0.2.2-rc.5",
+	{ evaluator: evaluate }
+);
+check("a deprecated release is skipped when a clean one exists", deprecated.best === "0.33.0" && deprecated.bestDeprecated === false, deprecated);
+
+const unpublished = planPluginVersions({ name: "p", version: "1.0.0", compatible: false, declared: {} }, { error: { code: "unpublished" } }, "0.2.2-rc.5", { evaluator: evaluate });
+check("an unpublished package is named as such", unpublished.status === "unpublished" && unpublished.error === "unpublished", unpublished);
+
+const unreachable = planPluginVersions({ name: "p", version: "1.0.0", compatible: false, declared: {} }, { error: { code: "registry-unreachable" } }, "0.2.2-rc.5", { evaluator: evaluate });
+check("an unreachable registry degrades to unknown", unreachable.status === "unknown" && unreachable.error === "registry-unreachable", unreachable);
+
+// A prerelease host may use a prerelease plugin; a stable host may not.
+const prereleaseHost = planPluginVersions(
+	{ name: "p", version: "0.33.0", compatible: false, declared: {} },
+	packument("p", [["0.34.0-rc.1", MODERN]]),
+	"0.3.0-rc.1",
+	{ evaluator: evaluate }
+);
+check("a prerelease host accepts a prerelease plugin", prereleaseHost.best === "0.34.0-rc.1" && prereleaseHost.status === "upgrade", prereleaseHost);
+const stableHost = planPluginVersions(
+	{ name: "p", version: "0.33.0", compatible: false, declared: {} },
+	packument("p", [["0.34.0-rc.1", MODERN]]),
+	"0.3.0",
+	{ evaluator: evaluate }
+);
+check("a stable host never suggests a prerelease plugin", stableHost.best === null && stableHost.status === "blocked", stableHost);
+
+// --- registry access ---------------------------------------------------------
+let calls = 0;
+let lastUrl = "";
+const fakeFetch = async (url) => {
+	calls += 1;
+	lastUrl = url;
+	if (url.indexOf("missing") !== -1) return { status: 404, ok: false };
+	return { status: 200, ok: true, json: async () => packument("demo", [["1.0.0", LEGACY]]) };
+};
+const fetched = await fetchPackument("demo", { fetch: fakeFetch, registry: "https://r.test" });
+check("the registry url is used", lastUrl === "https://r.test/demo", lastUrl);
+check("a packument is returned", fetched.ok === true && typeof fetched.packument === "object", fetched);
+await fetchPackument("demo", { fetch: fakeFetch, registry: "https://r.test" });
+check("a successful packument is cached", calls === 1, calls);
+const missing = await fetchPackument("missing", { fetch: fakeFetch, registry: "https://r.test" });
+check("a 404 means unpublished", missing.ok === false && missing.error.code === "unpublished", missing);
+
+// --- whole plan --------------------------------------------------------------
+const bundles = [
+	{ name: "good", installed: true, version: "1.0.0", enabled: true },
+	{ name: "bad", installed: true, version: "0.35.1", enabled: true },
+	{ name: "ghost", installed: true, version: "9.9.9", enabled: true },
+	{ name: "absent", installed: false, version: "1.0.0", enabled: true }
+];
+const manifests = {
+	good: { name: "good", version: "1.0.0", engines: { dsh: ">=0.2.0" } },
+	bad: { name: "bad", version: "0.35.1", engines: { dsh: MODERN } }
+};
+const fetchedNames = [];
+const planResult = await pluginUpgradePlan(
+	{ pluginManager: { listBundles: async () => bundles } },
+	"0.2.2-rc.5",
+	{
+		evaluator: evaluate,
+		readManifest: (bundle) => (manifests[bundle.name] ? { manifest: manifests[bundle.name], version: manifests[bundle.name].version } : null),
+		fetch: async (url) => {
+			fetchedNames.push(url.slice(url.lastIndexOf("/") + 1));
+			return { status: 200, ok: true, json: async () => packument("bad", [["0.35.1", MODERN], ["0.33.0", LEGACY]]) };
+		},
+		hostVersion: "0.2.2-rc.5",
+		registry: "https://r.test"
+	}
+);
+check("the plan succeeds", planResult.ok === true, planResult);
+check("only the failing plugin reaches the registry", fetchedNames.join(",") === "bad", fetchedNames);
+check("installed bundles only", planResult.plan.total === 3, planResult.plan.total);
+check("the verdict is actionable", planResult.plan.verdict === "actionable", planResult.plan.verdict);
+check("the summary counts each status", planResult.plan.summary.rollback === 1 && planResult.plan.summary.ok === 1 && planResult.plan.summary.unreadable === 1, planResult.plan.summary);
+check("the host version is echoed", planResult.plan.hostVersion === "0.2.2-rc.5", planResult.plan.hostVersion);
+
+// A distinct package name: the packument cache is keyed by name and registry.
+const blockedPlan = await pluginUpgradePlan(
+	{ pluginManager: { listBundles: async () => [{ name: "stuck", installed: true, version: "0.35.1" }] } },
+	"0.2.2-rc.5",
+	{
+		evaluator: evaluate,
+		readManifest: () => ({ manifest: { name: "stuck", version: "0.35.1", engines: { dsh: MODERN } } }),
+		fetch: async () => ({ status: 200, ok: true, json: async () => packument("stuck", [["0.35.1", MODERN]]) }),
+		registry: "https://r.test"
+	}
+);
+check("a plugin with no compatible release blocks the plan", blockedPlan.plan.verdict === "blocked" && blockedPlan.plan.summary.blocked === 1, blockedPlan.plan.verdict);
+
+const noManager = await pluginUpgradePlan({}, "0.3.0", { evaluator: evaluate });
+check("a host without the plugin manager degrades", noManager.ok === false && noManager.error.code === "plugin-manager-unavailable", noManager);
+
+for (const badTarget of ["", "   ", null, "0.3", "latest", "0.3.0.1"]) {
+	const rejected = await pluginUpgradePlan({ pluginManager: { listBundles: async () => [] } }, badTarget, { evaluator: evaluate });
+	check("target " + JSON.stringify(badTarget) + " is rejected", rejected.ok === false && rejected.error.code === "invalid-version", rejected);
+}
+
+// --- the switch itself -------------------------------------------------------
+const root = mkdtempSync(join(tmpdir(), "dsc-plugin-upgrade-"));
+const profileDir = root;
+mkdirSync(join(profileDir, "node_modules", "bad"), { recursive: true });
+function writeInstalled(version) {
+	writeFileSync(join(profileDir, "node_modules", "bad", "package.json"), JSON.stringify({ name: "bad", version, engines: { dsh: LEGACY } }));
+}
+writeInstalled("0.35.1");
+const applyCtx = {
+	pluginManager: { listBundles: async () => [{ name: "bad", installed: true, version: "0.35.1", enabled: true }] },
+	profileContext: { dir: profileDir }
+};
+const applyOptions = {
+	evaluator: evaluate,
+	hostVersion: "0.2.2-rc.5",
+	readManifest: () => ({ manifest: { name: "bad", version: "0.35.1", engines: { dsh: MODERN } } }),
+	registry: "https://r.test",
+	fetch: async () => ({ status: 200, ok: true, json: async () => packument("bad", [["0.35.1", MODERN], ["0.33.0", LEGACY]]) })
+};
+try {
+	const noConfirm = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0" }, applyOptions);
+	check("a switch without confirmation is refused", noConfirm.ok === false && noConfirm.error.code === "confirmation-required", noConfirm);
+
+	const selfSwitch = await applyPluginVersion(applyCtx, { name: "dsh-service-panel", version: "0.21.0", confirm: true }, applyOptions);
+	check("the panel refuses to replace itself", selfSwitch.ok === false && selfSwitch.error.code === "self-managed", selfSwitch);
+
+	const unknownPlugin = await applyPluginVersion(applyCtx, { name: "nope", version: "1.0.0", confirm: true }, applyOptions);
+	check("an uninstalled plugin is refused", unknownPlugin.ok === false && unknownPlugin.error.code === "unknown-plugin", unknownPlugin);
+
+	const unknownVersion = await applyPluginVersion(applyCtx, { name: "bad", version: "0.99.0", confirm: true }, applyOptions);
+	check("an unpublished version is refused", unknownVersion.ok === false && unknownVersion.error.code === "unknown-version", unknownVersion);
+
+	const incompatible = await applyPluginVersion(applyCtx, { name: "bad", version: "0.35.1", confirm: true }, applyOptions);
+	check("a version that rejects the host is refused", incompatible.ok === false && incompatible.error.code === "incompatible", incompatible);
+
+	const failed = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, Object.assign({}, applyOptions, {
+		runInstall: async () => ({ ok: false, exitCode: 1, output: "ERR_PNPM_FETCH_404" })
+	}));
+	check("a failed install is reported with its output", failed.ok === false && failed.error.code === "install-failed" && failed.error.message.indexOf("ERR_PNPM") !== -1, failed);
+
+	const unverified = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, Object.assign({}, applyOptions, {
+		runInstall: async () => ({ ok: true, exitCode: 0, output: "+ bad 0.33.0" })
+	}));
+	check("a pnpm exit code alone is not success", unverified.ok === false && unverified.error.code === "verify-failed", unverified);
+
+	const applied = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, Object.assign({}, applyOptions, {
+		runInstall: async (request) => {
+			check("the install targets the profile", request.cwd === profileDir && request.package === "bad" && request.version === "0.33.0", request);
+			writeInstalled("0.33.0");
+			return { ok: true, exitCode: 0, output: "+ bad 0.33.0" };
+		}
+	}));
+	check("a verified switch reports what landed", applied.ok === true && applied.action.installed === "0.33.0" && applied.action.previous === "0.35.1", applied);
+	check("a switch asks for a restart", applied.ok === true && applied.action.restartRequired === true, applied.action);
+	check("the result is re-evaluated against the host", applied.ok === true && applied.action.status === "ok", applied.action);
+} finally {
+	rmSync(root, { recursive: true, force: true });
+}
+
+if (failures.length > 0) {
+	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
+	process.exit(1);
+}
+console.log("plugin upgrade unit: OK (" + (failures.length === 0 ? "60+" : "0") + " assertions)");

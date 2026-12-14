@@ -99,7 +99,11 @@ const react = {
 		const slot = hookIndex++;
 		if (hooks[slot] === undefined) hooks[slot] = { value: initial };
 		const current = hooks[slot];
-		return [current.value, function setValue(next) { current.value = next; }];
+		// React accepts an updater function here; the panel relies on that form to
+		// merge into the previous value, so the stub has to honour it too.
+		return [current.value, function setValue(next) {
+			current.value = typeof next === "function" ? next(current.value) : next;
+		}];
 	},
 	useEffect(effect) {
 		const cleanup = effect();
@@ -129,6 +133,21 @@ const server = {
 	compat: { total: 0, checked: 0, skipped: 0, plugins: [] },
 	compatError: null,
 	compatReportError: null,
+	planError: null,
+	applyError: null,
+	plan: {
+		target: "0.2.2-rc.5",
+		hostVersion: "0.2.2-rc.5",
+		registry: "https://registry.npmjs.org",
+		generatedAt: "2026-12-14T00:00:00.000Z",
+		verdict: "actionable",
+		total: 2,
+		summary: { ok: 1, undeclared: 0, rollback: 1, upgrade: 0, blocked: 0, unpublished: 0, unknown: 0, unreadable: 0 },
+		plugins: [
+			{ name: "dsh-pinned", installed: "1.0.0", enabled: true, status: "ok", declared: { "engines.dsh": ">=0.2.0" }, best: null, latest: "1.0.0", versions: [] },
+			{ name: "dsh-older", installed: "2.0.0", enabled: true, status: "rollback", declared: { "engines.dsh": ">=0.3.0" }, best: "1.9.0", latest: "2.0.0", bestDeprecated: false, versions: [{ version: "1.9.0", compatible: true, deprecated: false }, { version: "1.8.0", compatible: true, deprecated: false }] }
+		]
+	},
 	compatReport: {
 		target: "0.2.2-rc.5",
 		hostVersion: "0.2.2-rc.5",
@@ -213,6 +232,14 @@ const fetchStub = async function (url, init) {
 				})
 			}
 			: { ok: false, error: server.compatReportError };
+	} else if (body.method === "plugin-version-plan") {
+		result = server.planError === null
+			? { ok: true, plan: Object.assign({}, server.plan, { target: body.payload && body.payload.version ? body.payload.version : server.plan.target }) }
+			: { ok: false, error: server.planError };
+	} else if (body.method === "plugin-version-apply") {
+		result = server.applyError === null
+			? { ok: true, action: { name: body.payload.name, previous: "2.0.0", installed: body.payload.version, status: "ok", restartRequired: true } }
+			: { ok: false, error: server.applyError };
 	} else if (!server.online) {
 		throw new Error("connection refused");
 	} else if (body.method === "stop" && body.payload && (body.payload.delayMs || body.payload.waitForIdle)) {
@@ -998,6 +1025,61 @@ hookIndex = viewHookBase;
 const rejectedText = textOf(viewElement.type(viewElement.props));
 check("a rejected target version is explained", rejectedText.includes("目标版本不合法"), rejectedText);
 server.compatReportError = null;
+
+// --- the version plan and the one-click switch -------------------------------
+// The react stub resolves hooks through a moving index, so every render of this
+// view must rewind to the index it started at or it reads another hook's state.
+const planHookBase = viewHookBase;
+function renderPlanView() {
+	hookIndex = planHookBase;
+	return viewElement.type(viewElement.props);
+}
+const planTree = renderPlanView();
+const planButton = findByText(planTree, "生成版本方案");
+check("the compatibility view offers a version plan", planButton !== null, textOf(planTree));
+const planCallsBefore = rpcCalls.filter((call) => call.method === "plugin-version-plan").length;
+planButton.props.onClick();
+await settle();
+const planCalls = rpcCalls.filter((call) => call.method === "plugin-version-plan");
+const planCall = planCalls[planCalls.length - 1];
+check("the plan asks for the current target version", planCalls.length === planCallsBefore + 1 && planCall !== undefined && planCall.payload && planCall.payload.version === "0.2.2-rc.5", JSON.stringify(planCall && planCall.payload));
+let planText = textOf(renderPlanView());
+check("the plan states the verdict", planText.includes("1 个插件可以切换到兼容版本"), planText);
+check("the plan lists only plugins that need a change", planText.includes("dsh-older") && !planText.includes("dsh-pinned"), planText);
+check("the plan names the suggested version", planText.includes("当前 2.0.0") && planText.includes("建议 1.9.0"), planText);
+check("the plan offers the compatible versions", planText.includes("可回退"), planText);
+
+// The switch is confirmed inline; a rejected move explains itself on the row.
+server.applyError = { code: "incompatible", message: "dsh-older@1.9.0 does not accept dsh 0.2.2-rc.5" };
+findByText(renderPlanView(), "切换").props.onClick();
+await settle();
+planText = textOf(renderPlanView());
+check("the switch asks for confirmation inline", planText.includes("把 dsh-older 切换到 1.9.0？"), planText);
+findByText(renderPlanView(), "确认切换").props.onClick();
+await settle();
+planText = textOf(renderPlanView());
+check("a rejected switch is explained", planText.includes("该版本不接受当前 DSH"), planText);
+server.applyError = null;
+
+// A successful move is reported with the version that actually landed.
+findByText(renderPlanView(), "生成版本方案").props.onClick();
+await settle();
+findByText(renderPlanView(), "切换").props.onClick();
+await settle();
+findByText(renderPlanView(), "确认切换").props.onClick();
+await settle();
+const applyCall = rpcCalls.filter((call) => call.method === "plugin-version-apply").pop();
+check("the switch is confirmed to the host", applyCall !== undefined && applyCall.payload.confirm === true && applyCall.payload.name === "dsh-older" && applyCall.payload.version === "1.9.0", JSON.stringify(applyCall && applyCall.payload));
+planText = textOf(renderPlanView());
+check("a completed switch reports the new version", planText.includes("已切换到 1.9.0"), planText);
+check("a completed switch asks for a restart", planText.includes("版本已改，重启 DSH 后新版本才会加载"), planText);
+
+server.planError = { code: "plugin-manager-unavailable", message: "no plugin manager" };
+findByText(renderPlanView(), "生成版本方案").props.onClick();
+await settle();
+planText = textOf(renderPlanView());
+check("a host without a plugin manager is explained", planText.includes("这个宿主没有暴露插件管理器"), planText);
+server.planError = null;
 
 check("compatibility view never opens a blocking dialog", !["alert(", "confirm(", "prompt(", "window.alert(", "window.confirm(", "window.prompt("].some((needle) => code.includes(needle)), "alert/confirm/prompt are forbidden");
 

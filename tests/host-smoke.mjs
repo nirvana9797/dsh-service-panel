@@ -262,6 +262,19 @@ check("a report without a plugin manager is structured", reportNoManager.ok === 
 	const reportPartial = JSON.parse((await call("POST", "plugin-compat-report", { version: "0.3" })).body).result;
 	check("plugin-compat-report rejects a partial target version", reportPartial.ok === false && reportPartial.error.code === "invalid-version", reportPartial);
 
+	// The version plan and the switch refuse invalid input before touching the
+	// network or the profile, so the smoke test only exercises the guards.
+	const planPartial = JSON.parse((await call("POST", "plugin-version-plan", { version: "0.3" })).body).result;
+	check("the version plan rejects a partial target version", planPartial.ok === false && planPartial.error.code === "invalid-version", planPartial);
+	const applyNoVersion = JSON.parse((await call("POST", "plugin-version-apply", { name: "dsh-old" })).body).result;
+	check("a switch without a version is refused", applyNoVersion.ok === false && applyNoVersion.error.code === "invalid-request", applyNoVersion);
+	const applyNoConfirm = JSON.parse((await call("POST", "plugin-version-apply", { name: "dsh-old", version: "1.0.0" })).body).result;
+	check("a switch without confirmation is refused", applyNoConfirm.ok === false && applyNoConfirm.error.code === "confirmation-required", applyNoConfirm);
+	const applyPartial = JSON.parse((await call("POST", "plugin-version-apply", { name: "dsh-old", version: "1.0", confirm: true })).body).result;
+	check("a switch to a partial version is refused", applyPartial.ok === false && applyPartial.error.code === "invalid-version", applyPartial);
+	const applySelf = JSON.parse((await call("POST", "plugin-version-apply", { name: "dsh-service-panel", version: "0.21.0", confirm: true })).body).result;
+	check("the panel refuses to replace itself", applySelf.ok === false && applySelf.error.code === "self-managed", applySelf);
+
 // --- log listing and the preference store ------------------------------------
 // These endpoints are read-only or refuse before touching the disk, so the
 // smoke test exercises the dispatch without scheduling a real restart.
