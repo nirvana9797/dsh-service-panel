@@ -160,6 +160,17 @@ The compatibility check answers "who is incompatible"; the version plan answers 
 - "Switch" first asks for an **inline second confirmation** (never a dialog); the host then runs `pnpm add <package>@<version> --save-exact` inside the profile and re-reads the version actually installed under `node_modules`, because a pnpm exit code of 0 is not proof. The panel's own package is managed by the update flow and is not switchable here.
 - A switch only writes the profile: **restart DSH** to load the new versions. On failure the tail of the pnpm output comes back unchanged, which tells you whether it was the network or a version that does not exist.
 
+### Reading the harness release notes
+
+"Release notes" on the main panel and the button on the right of the Settings "Diagnostics" row open the same read-only view, which answers "what actually changed in this DSH version":
+
+- It reads **GitHub Releases** (the `dsh-v*` tags of `deepseek-ai/deepseek-harness`) and lists them newest first — no local changelog, and no need to upgrade first.
+- Every version is marked "current / latest / prerelease" with its publish date, a full-diff link and a link to GitHub; the version is picked from a list, newest by default.
+- Bodies keep their structure (headings, bullets, code blocks, links). The Chinese and English halves are stored separately and one click switches between them; **only versions newer than this one** folds away what you have already run.
+- Results are cached for ten minutes and "Refresh" forces a re-read; an exhausted anonymous GitHub budget (403 / 429) is stated as such instead of looking like an empty history.
+- When the host process cannot fetch, a short-lived child process tries once; only when both fail is the error reported. The whole view is read-only: it changes no setting and triggers no update.
+- If the panel reports an unknown endpoint right after an upgrade, the host is still running older code — restart DSH once.
+
 ### Diagnostics bundle
 
 "Export bundle" on the right of the "Diagnostics" row packs everything needed for one troubleshooting round into a ZIP (`export-bundle`):
@@ -352,11 +363,11 @@ Restart the harness once after installing. `dsh --profile web --dump-config` sho
 ## Development and tests
 
 ```bash
-node tests/run-all.mjs                                  # offline suite (20 suites)
+node tests/run-all.mjs                                  # offline suite (22 suites)
 node tests/e2e-live.mjs --port 18099 --token <token>    # end-to-end restart against a real host
 ```
 
-macOS branches can be verified without a Mac: `darwin-autostart.mjs` runs the real `~/Library/LaunchAgents` write / read / delete flow with `platform="darwin"` (pointing `HOME` / `USERPROFILE` at a temp directory), on Windows and Linux too; on a real Mac that suite additionally runs `plutil -lint` on the plist launchd will read. All 21 suites pass on Linux and Windows; `helper-smoke` / `progress-page-unit` need an environment that allows loopback listening and fail in a restricted sandbox, while the other 19 still run.
+macOS branches can be verified without a Mac: `darwin-autostart.mjs` runs the real `~/Library/LaunchAgents` write / read / delete flow with `platform="darwin"` (pointing `HOME` / `USERPROFILE` at a temp directory), on Windows and Linux too; on a real Mac that suite additionally runs `plutil -lint` on the plist launchd will read. All 22 suites pass on Linux and Windows; `helper-smoke` / `progress-page-unit` need an environment that allows loopback listening and fail in a restricted sandbox, while the other 20 still run.
 
 | Suite | Coverage |
 | --- | --- |
@@ -373,6 +384,7 @@ macOS branches can be verified without a Mac: `darwin-autostart.mjs` runs the re
 | `darwin-autostart.mjs` | Full macOS LaunchAgent flow: path, XML escaping, `--no-open` round trip, a single file, deletion; on a real Mac it also runs `plutil -lint` |
 | `plugin-compat-unit.mjs` | DSH compatibility probe for installed plugins: semver ranges (`^` / `~` / `||` / hyphen / prerelease), `engines.dsh` vs `peerDependencies` priority, missing manifest skipped, error paths |
 | `plugin-upgrade-unit.mjs` | Version plan and rollback: abbreviated packument reads and caching (404, timeout, failures not cached), version collection and ordering, the eight statuses, `latest` and deprecated releases never suggested, prerelease-host vs stable-host candidate rules, the whole plan (only failing plugins are fetched, verdict and counts, invalid target versions), and the executor (no confirmation / own package / unknown plugin / unknown version / incompatible / install failed / verify failed / success) |
+| `release-notes-unit.mjs` | Release notes: body parsing (headings / bullets / code fences / links / entities / continuations / long-text clamp / block cap), the bilingual split with an "English" heading fallback, tag filtering and non-dsh releases, cache and forced refresh, limit clamping, 403 / 429 and the child-process fallback, an empty list, and the endpoint / view wiring |
 | `logs-unit.mjs` | Log listing and reading: both sources, newest-first by mtime, id resolution, path traversal refused, 128 KB truncation dropping a partial line, missing file error code, **the file growing during the read still stays under the cap** |
 | `prefs-unit.mjs` | `settings.json`: defaults, fallback on a corrupt file, channel validation, pin validation and clearing, atomic and concurrent writes, error codes |
 | `schedule-unit.mjs` | Daily / weekly plans: `HH:MM` parsing and zero padding, mode and weekday validation, next fire time (same day / next day / next week / exactly due), description text, atomic read and write of `schedule.json` and fallback on a corrupt file, clearing |

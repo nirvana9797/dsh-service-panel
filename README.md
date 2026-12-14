@@ -165,6 +165,17 @@
 - 选好版本点「切换」会先要求**行内二次确认**（不是弹窗），确认后由宿主在 profile 目录执行 `pnpm add <包>@<版本> --save-exact`，再回读 `node_modules` 里装上的真实版本复核——pnpm 退出码为 0 不算成功，真的落到目标版本才算；面板自己的包由更新流程管理，不在这里切换。
 - 切换只改 profile，**要重启 DSH 才会加载新版本**；失败会把 pnpm 输出的尾部原样带回，方便判断是网络问题还是版本不存在。
 
+### 查看 DSH 更新内容
+
+主面板的「更新内容」和设置页「诊断信息」行右侧的按钮打开同一个只读视图，回答「这个 DSH 版本到底改了什么」：
+
+- 直接读 **GitHub Releases**（`deepseek-ai/deepseek-harness` 的 `dsh-v*` 标签），按版本号倒序列出，不依赖本地 changelog，也不用先升级。
+- 每个版本标出「当前 / 最新 / 预览版」，并显示发布日期、完整对比链接和在 GitHub 上查看的入口；版本从下拉里挑，默认最新的一个。
+- 正文按原文结构渲染（标题、列表、代码块、链接），中英双语分开存放，右上角一键切换另一半；**只看比当前新的版本** 可以把已经用过的版本折叠掉。
+- 结果缓存 10 分钟，点「刷新」强制重读；GitHub 的匿名额度用完（403 / 429）会直接说明，而不是显示成「没有内容」。
+- 宿主进程自己取不到时改用短命子进程取一次，两条路都不通才报错；整个过程只读，不改任何配置，也不触发更新。
+- 升级后如果面板报「宿主仍在运行旧代码」，说明进程还是旧的，重启一次 DSH 即可。
+
 ### 导出诊断包
 
 设置页「诊断信息」行右侧的「导出诊断包」把一次排障需要的东西打成一个 ZIP（`export-bundle`）：
@@ -366,15 +377,15 @@ dsh plugin --profile web add ./dsh-service-panel-<version>.tgz
 ## 开发与测试
 
 ```bash
-node tests/run-all.mjs                                  # 离线全套（21 个套件）
+node tests/run-all.mjs                                  # 离线全套（22 个套件）
 node tests/e2e-live.mjs --port 18099 --token <token>    # 对真实宿主做端到端重启验证
 ```
 
 没有 Mac 也能验证 macOS 分支：`darwin-autostart.mjs` 用 `platform="darwin"` 跑真实的
 `~/Library/LaunchAgents` 写 / 读 / 删流程（把 `HOME` / `USERPROFILE` 指向临时目录），
 Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额外调用
-`plutil -lint` 校验 launchd 将读取的 plist。Linux 与 Windows 上全套 21/21 通过；
-`helper-smoke` / `progress-page-unit` 需要允许回环监听的环境，受限沙箱里这两个会失败，其余 19 个仍可跑。
+`plutil -lint` 校验 launchd 将读取的 plist。Linux 与 Windows 上全套 22/22 通过；
+`helper-smoke` / `progress-page-unit` 需要允许回环监听的环境，受限沙箱里这两个会失败，其余 20 个仍可跑。
 
 | 套件 | 覆盖 |
 | --- | --- |
@@ -391,6 +402,7 @@ Windows 与 Linux 上都会执行；在真正的 macOS 上，该套件还会额�
 | `darwin-autostart.mjs` | macOS LaunchAgent 全流程：路径、XML 转义、`--no-open` 往返、单一文件、删除；真机上额外跑 `plutil -lint` |
 | `plugin-compat-unit.mjs` | 已安装插件 DSH 兼容探测：semver 范围（含 `^` / `~` / `||` / 连字符 / 预发布）、`engines.dsh` 与 `peerDependencies` 优先级、缺失清单跳过、错误路径 |
 | `plugin-upgrade-unit.mjs` | 版本方案与回退：缩写 packument 的读取与缓存（404、超时、失败不缓存）、版本收集与排序、八种状态、`latest` 与 deprecated 不默认推荐、预发布宿主与稳定宿主的候选差异、整份方案（只为失败的插件发请求、结论与计数、非法目标版本）、执行器（未确认 / 面板自身 / 未知插件 / 未知版本 / 不兼容 / 安装失败 / 复核失败 / 成功） |
+| `release-notes-unit.mjs` | 更新内容：正文解析（标题 / 列表 / 代码块 / 链接 / 实体 / 续行 / 超长截断 / 条数上限）、中英分栏与「English」标题兜底、标签过滤与非 dsh 版本、缓存与强制刷新、limit 上下限、403 / 429 与子进程兜底、空列表、端点与视图接线 |
 | `logs-unit.mjs` | 日志列表与读取：两类来源、按 mtime 倒序、id 解析、路径穿越拒绝、128 KB 截断与半行丢弃、缺失文件错误码、**读取期间文件继续增长也不越过上限** |
 | `prefs-unit.mjs` | `settings.json`：默认值、坏文件回落、通道校验、pin 校验与清除、原子写与并发写、错误码 |
 | `schedule-unit.mjs` | 每天 / 每周计划：`HH:MM` 解析与补零、模式与星期几校验、下一次触发时间（当天 / 次日 / 下周 / 恰好到点）、描述文本、`schedule.json` 原子读写与坏文件回落、清除 |

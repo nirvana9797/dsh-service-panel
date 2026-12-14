@@ -137,6 +137,41 @@ const server = {
 	applyError: null,
 	resolveError: null,
 	resolveVersion: "1.9.0",
+	notesError: null,
+	notes: {
+		source: "github",
+		repo: "deepseek-ai/deepseek-harness",
+		fetchedAt: "2026-12-14T00:00:00.000Z",
+		cached: false,
+		releases: [
+			{
+				version: "0.3.0-rc.2",
+				tag: "dsh-v0.3.0-rc.2",
+				name: "dsh 0.3.0-rc.2",
+				publishedAt: "2026-12-10T00:00:00Z",
+				prerelease: true,
+				url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2",
+				compareUrl: null,
+				truncated: false,
+				newer: true,
+				zh: [{ kind: "heading", text: "新增功能" }, { kind: "item", text: "自动电脑操作" }],
+				en: [{ kind: "heading", text: "New" }, { kind: "item", text: "computer use" }]
+			},
+			{
+				version: "0.2.2-rc.5",
+				tag: "dsh-v0.2.2-rc.5",
+				name: "dsh 0.2.2-rc.5",
+				publishedAt: "2026-11-20T00:00:00Z",
+				prerelease: true,
+				url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5",
+				compareUrl: null,
+				truncated: false,
+				newer: false,
+				zh: [{ kind: "heading", text: "修复" }, { kind: "item", text: "旧版本条目" }],
+				en: []
+			}
+		]
+	},
 	plan: {
 		target: "0.2.2-rc.5",
 		hostVersion: "0.2.2-rc.5",
@@ -246,6 +281,10 @@ const fetchStub = async function (url, init) {
 		result = server.resolveError === null
 			? { ok: true, resolution: { name: body.payload.name, target: body.payload.version, version: server.resolveVersion, deprecated: false, probes: 3, source: "npm" } }
 			: { ok: false, error: server.resolveError };
+	} else if (body.method === "harness-notes") {
+		result = server.notesError === null
+			? { ok: true, notes: Object.assign({}, server.notes, { releases: server.notes.releases.slice(0, body.payload && body.payload.limit ? body.payload.limit : server.notes.releases.length) }) }
+			: { ok: false, error: server.notesError };
 	} else if (!server.online) {
 		throw new Error("connection refused");
 	} else if (body.method === "stop" && body.payload && (body.payload.delayMs || body.payload.waitForIdle)) {
@@ -1190,6 +1229,59 @@ check("a host still running older code is explained", planText.includes("面板�
 server.planError = null;
 
 check("compatibility view never opens a blocking dialog", !["alert(", "confirm(", "prompt(", "window.alert(", "window.confirm(", "window.prompt("].some((needle) => code.includes(needle)), "alert/confirm/prompt are forbidden");
+
+// --- the release notes viewer ------------------------------------------------
+resetPanel();
+openCard();
+await settle();
+const notesEntry = render();
+check("the panel exposes the release notes", findByText(notesEntry, "查看更新内容") !== null, textOf(notesEntry));
+findByText(notesEntry, "查看更新内容").props.onClick();
+const notesCard = render();
+const notesElement = findComponent(notesCard, "HarnessNotesView");
+check("the notes view mounts inline", notesElement !== null, "HarnessNotesView");
+check("the notes view receives the running version", notesElement !== null && notesElement.props.version === "0.2.2-rc.5", notesElement && notesElement.props);
+const notesHookBase = hookIndex;
+hookIndex = notesHookBase;
+notesElement.type(notesElement.props);
+const notesCalls = rpcCalls.filter((call) => call.method === "harness-notes");
+check("the notes view asks the host for the newest releases", notesCalls.length === 1 && notesCalls[0].payload.limit === 15, JSON.stringify(notesCalls[0] && notesCalls[0].payload));
+await settle();
+hookIndex = notesHookBase;
+const notesText = textOf(notesElement.type(notesElement.props));
+check("the notes view lists what changed", notesText.includes("新增功能") && notesText.includes("自动电脑操作"), notesText);
+check("the notes view marks the running version", notesText.includes("0.2.2-rc.5") && notesText.includes("当前"), notesText);
+check("the notes view offers the other language", notesText.includes("English"), notesText);
+
+// The English half of a bilingual release is one click away.
+hookIndex = notesHookBase;
+const enButton = findByText(notesElement.type(notesElement.props), "English");
+if (enButton !== null) enButton.props.onClick();
+await settle();
+hookIndex = notesHookBase;
+const enText = textOf(notesElement.type(notesElement.props));
+check("the english half replaces the chinese one", enText.includes("computer use") && !enText.includes("自动电脑操作") && enText.includes("中文"), enText);
+
+// Only newer releases can be hidden, so an old version does not drown the list.
+hookIndex = notesHookBase;
+const newerButton = findByText(notesElement.type(notesElement.props), "只看比当前新的版本");
+check("the notes view can hide older releases", newerButton !== null, textOf(notesElement.type(notesElement.props)));
+if (newerButton !== null) newerButton.props.onClick();
+await settle();
+hookIndex = notesHookBase;
+const newerText = textOf(notesElement.type(notesElement.props));
+check("hiding older releases drops them", !newerText.includes("旧版本条目"), newerText);
+
+// A rate limit is explained instead of looking like an empty history.
+server.notesError = { code: "rate-limited", message: "github answered 403" };
+hookIndex = notesHookBase;
+const refreshButton = findByText(notesElement.type(notesElement.props), "刷新");
+if (refreshButton !== null) refreshButton.props.onClick();
+await settle();
+hookIndex = notesHookBase;
+const limitedText = textOf(notesElement.type(notesElement.props));
+check("a github rate limit is explained", limitedText.includes("匿名请求额度已用完"), limitedText);
+server.notesError = null;
 
 // --- another tab ending the service is reported here too --------------------
 resetPanel();
