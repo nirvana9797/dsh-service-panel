@@ -1372,7 +1372,7 @@ check("the host rows appear when the host reports them", byClass(hostPage, "dsc-
 check("the update channel is named", textOf(hostPage).includes("更新通道"), textOf(hostPage));
 check("the pin row is named", textOf(hostPage).includes("锁定版本"), textOf(hostPage));
 
-const channelNames = ["latest", "next", "rc"];
+const channelNames = ["latest", "next", "alpha"];
 const channelChips = byClass(hostPage, "dsc-chip").filter((chip) => channelNames.includes(textOf(chip)));
 check("every channel is offered", channelChips.length === 3, channelChips.map(textOf).join(","));
 check("the stored channel is marked", channelChips[0].props["data-active"] === "true", channelChips.map((chip) => chip.props["data-active"]).join(","));

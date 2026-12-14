@@ -25,8 +25,9 @@ function codeOf(fn) {
 }
 
 const file = join(stateDir(), "settings.json");
-check("the channels are the three dist-tags", CHANNELS.join(",") === "latest,next,rc", CHANNELS);
+check("the channels are the published dist-tags", CHANNELS.join(",") === "latest,next,alpha", CHANNELS);
 check("the default channel is latest", DEFAULT_CHANNEL === "latest");
+check("a legacy rc channel follows next", normalizePrefs({ channel: "rc" }).channel === "next", normalizePrefs({ channel: "rc" }));
 check("a missing file reads as the defaults", readPrefs().channel === "latest" && readPrefs().pin === null, readPrefs());
 check("an unknown channel falls back", normalizePrefs({ channel: "beta" }).channel === "latest");
 check("a v-prefixed pin is normalised", normalizePrefs({ pin: "v1.2.3" }).pin === "1.2.3", normalizePrefs({ pin: "v1.2.3" }));
@@ -51,7 +52,7 @@ check("a refusal does not touch the file", readPrefs().channel === "next", readP
 
 writeFileSync(file, "{ not json", "utf8");
 check("a corrupt file reads as the defaults", readPrefs().channel === "latest" && readPrefs().pin === null, readPrefs());
-check("a corrupt file can be repaired", writePrefs({ channel: "rc" }).channel === "rc", readPrefs());
+check("a corrupt file can be repaired", writePrefs({ channel: "rc" }).channel === "next", readPrefs());
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
