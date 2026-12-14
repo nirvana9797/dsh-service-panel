@@ -145,7 +145,7 @@ Failures come with a plain sentence (`below the required v20`, `not enough space
 The "Plugin compatibility" view in Settings lists **every installed plugin**, not just the failures, with its declared DSH version range and status:
 
 - The declared range comes from `engines.dsh` first, otherwise from `@deepseek-ai/dsh*` in `peerDependencies`; plugins without a declaration are marked "Undeclared", and plugins whose manifest cannot be read are marked "Unreadable" and listed separately.
-- Statuses are "Compatible / Incompatible / Undeclared / Unreadable". Checks use the **currently running DSH version** by default; you can also enter a target version (for example, a pre-check before upgrading to `0.3.0`); it must be a complete version, so a shorthand like `0.3` is rejected.
+- Statuses are "Compatible / Incompatible / Undeclared / Unreadable". Checks use the **currently running DSH version** by default; the target version is picked from a list (running / latest / custom), for example a pre-check before upgrading to `0.3.0`; a custom version must be complete, so a shorthand like `0.3` is rejected.
 - Incompatible plugins are named explicitly along with the range that actually rejects the target, so an upgrade or rollback immediately shows which plugin is out of step.
 - This is **read-only probing**: it never changes, installs or removes plugins, and it never blocks an update; an unreadable manifest does not fail the whole report — that plugin is simply listed on its own.
 
@@ -153,7 +153,7 @@ The "Plugin compatibility" view in Settings lists **every installed plugin**, no
 
 The compatibility check answers "who is incompatible"; the version plan answers "so what now". "Plan versions" in the same view turns a target version into a per-plugin decision.
 
-- The target defaults to the **currently running DSH version** — the rollback case, "I am not upgrading, but a plugin has already moved on". Enter a future version (for example `0.3.0`) to rehearse an upgrade and see how many plugins would break before you take it.
+- The target defaults to the **currently running DSH version** — the rollback case, "I am not upgrading, but a plugin has already moved on". Pick a future version (for example `0.3.0`) to rehearse an upgrade and see how many plugins would break before you take it.
 - Every plugin is marked "roll back / upgrade / no change / no compatible version / not published / lookup failed / unreadable", with a **suggested version** (the newest published release that still accepts that DSH version) and a picker for the other compatible versions; `latest` and deprecated releases are never the default suggestion.
 - Only plugins that **already fail on the target** are looked up on the registry (one abbreviated packument request each), so a fully compatible profile costs no network at all; an unreachable registry degrades that single row instead of failing the whole plan.
 - "Switch" first asks for an **inline second confirmation** (never a dialog); the host then runs `pnpm add <package>@<version> --save-exact` inside the profile and re-reads the version actually installed under `node_modules`, because a pnpm exit code of 0 is not proof. The panel's own package is managed by the update flow and is not switchable here.

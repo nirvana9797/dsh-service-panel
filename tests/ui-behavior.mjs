@@ -1013,6 +1013,50 @@ check("the inventory shows every compatibility status", ["兼容", "不兼容", 
 check("the inventory keeps declared ranges visible", reportViewText.includes("engines.dsh: >=0.3.0") && reportViewText.includes("peerDependencies.@deepseek-ai/dsh: ^0.2.2-rc.5"), reportViewText);
 check("the inventory summary counts every row", reportViewText.includes("共 4 个插件，其中 1 个不兼容，1 个无法读取"), reportViewText);
 
+// The target is picked from real versions instead of being typed by hand.
+function findByTag(node, tag) {
+	let found = null;
+	walk(node, (item) => {
+		if (found === null && item && item.type === tag) found = item;
+	});
+	return found;
+}
+hookIndex = viewHookBase;
+const pickerTree = viewElement.type(viewElement.props);
+const picker = findByTag(pickerTree, "select");
+check("the target version is a picker", picker !== null, textOf(pickerTree));
+check("the picker preselects the running version", picker !== null && picker.props.value === "0.2.2-rc.5", picker && picker.props);
+check("the picker offers a custom version", textOf(pickerTree).includes("自定义版本…"), textOf(pickerTree));
+
+// Choosing the newest release re-runs the report against it.
+const withLatest = Object.assign({}, viewElement.props, { latest: "0.3.0-rc.1" });
+hookIndex = viewHookBase;
+const latestTree = viewElement.type(withLatest);
+const latestPicker = findByTag(latestTree, "select");
+check("the picker offers the newest release", textOf(latestTree).includes("最新 0.3.0-rc.1"), textOf(latestTree));
+const callsBeforePick = rpcCalls.filter((call) => call.method === "plugin-compat-report").length;
+latestPicker.props.onChange({ target: { value: "0.3.0-rc.1" } });
+await settle();
+const pickedCalls = rpcCalls.filter((call) => call.method === "plugin-compat-report");
+const pickedCall = pickedCalls[pickedCalls.length - 1];
+check("picking a version re-runs the report", pickedCalls.length === callsBeforePick + 1 && pickedCall !== undefined && pickedCall.payload.version === "0.3.0-rc.1", JSON.stringify(pickedCall && pickedCall.payload));
+
+// Custom mode reveals the free-text box, and going back restores the preset.
+hookIndex = viewHookBase;
+const customTree = viewElement.type(withLatest);
+findByTag(customTree, "select").props.onChange({ target: { value: "__custom__" } });
+await settle();
+hookIndex = viewHookBase;
+const afterCustom = viewElement.type(withLatest);
+check("custom mode reveals the text box", findByTag(afterCustom, "input") !== null, textOf(afterCustom));
+hookIndex = viewHookBase;
+findByTag(viewElement.type(withLatest), "select").props.onChange({ target: { value: "0.2.2-rc.5" } });
+await settle();
+hookIndex = viewHookBase;
+const backTree = viewElement.type(viewElement.props);
+const backPicker = findByTag(backTree, "select");
+check("choosing the running version hides the text box", backPicker !== null && backPicker.props.value === "0.2.2-rc.5" && findByTag(backTree, "input") === null, textOf(backTree));
+
 // A rejected target version must be explained in the panel's language instead
 // of echoing the host's English diagnostic.
 server.compatReportError = { code: "invalid-version", message: "\"0.3\" is not a complete version; expected something like 0.3.0" };

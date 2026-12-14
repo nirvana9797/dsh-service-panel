@@ -30,10 +30,14 @@ function packument(name, rows, latest) {
 
 const MODERN = ">=0.3.0-rc.1 <0.4.0";
 const LEGACY = ">=0.2.2-rc.3 <0.3.0";
+// `<0.3.0` still admits 0.3.0-rc.1; real manifests use `-0` to cut prereleases.
+const LEGACY_STRICT = ">=0.2.2-rc.3 <0.3.0-0";
 
 // --- registry base -----------------------------------------------------------
 check("registry defaults to npmjs", registryBase() === "https://registry.npmjs.org");
 check("a trailing slash is stripped", registryBase({ registry: "https://r.test/" }) === "https://r.test");
+check("a non-http registry is ignored", registryBase({ registry: "javascript:alert(1)" }) === "https://registry.npmjs.org");
+check("a registry with shell syntax is ignored", registryBase({ registry: "https://r.test;calc" }) === "https://registry.npmjs.org");
 
 // --- version collection ------------------------------------------------------
 const collected = collectVersions({
@@ -74,6 +78,7 @@ const rollback = planPluginVersions(
 check("rollback picks the newest release that accepts the host", rollback.status === "rollback" && rollback.best === "0.33.0", rollback);
 check("every candidate carries its own verdict", rollback.versions.find((entry) => entry.version === "0.34.1").compatible === false && rollback.versions.find((entry) => entry.version === "0.33.0").compatible === true, rollback.versions);
 check("the installed version is echoed", rollback.installed === "0.35.1", rollback.installed);
+check("a rollback plan has nothing extra to install now", rollback.hostBest === rollback.best, rollback.hostBest);
 
 const upgrade = planPluginVersions(
 	{ name: "p", version: "0.33.0", compatible: false, declared: { "engines.dsh": LEGACY } },
@@ -120,6 +125,63 @@ const stableHost = planPluginVersions(
 	{ evaluator: evaluate }
 );
 check("a stable host never suggests a prerelease plugin", stableHost.best === null && stableHost.status === "blocked", stableHost);
+
+// Rehearsing a future host: the target suggestion and the installable release differ.
+const rehearsal = planPluginVersions(
+	{ name: "p", version: "0.9.0", compatible: false, declared: { "engines.dsh": LEGACY } },
+	packument("p", [["2.0.0", MODERN], ["1.0.0", ">=0.2.2-rc.3 <0.4.0"], ["0.9.0", LEGACY]]),
+	"0.3.0",
+	{ evaluator: evaluate, hostTarget: "0.2.2-rc.5" }
+);
+check("a rehearsal keeps the target suggestion", rehearsal.best === "2.0.0", rehearsal.best);
+check("a target-only release is marked as not installable now", rehearsal.versions.find((entry) => entry.version === "2.0.0").hostCompatible === false, rehearsal.versions);
+check("the newest release that installs now is offered", rehearsal.hostBest === "1.0.0", rehearsal.hostBest);
+const nothingNow = planPluginVersions(
+	{ name: "p", version: "0.9.0", compatible: false, declared: { "engines.dsh": LEGACY } },
+	packument("p", [["2.0.0", MODERN]]),
+	"0.3.0",
+	{ evaluator: evaluate, hostTarget: "0.2.2-rc.5" }
+);
+check("a target-only plan offers nothing to install now", nothingNow.best === "2.0.0" && nothingNow.hostBest === null, nothingNow.hostBest);
+
+// A long history must not hide the suggested release from the picker.
+const longRows = [];
+for (let index = 0; index < 150; index += 1) longRows.push(["2." + index + ".0", MODERN]);
+longRows.push(["1.0.0", LEGACY]);
+const longPlan = planPluginVersions(
+	{ name: "p", version: "2.149.0", compatible: false, declared: { "engines.dsh": MODERN } },
+	packument("p", longRows, "2.149.0"),
+	"0.2.2-rc.5",
+	{ evaluator: evaluate }
+);
+check("the suggested release survives a long history", longPlan.best === "1.0.0" && longPlan.versions.some((entry) => entry.version === "1.0.0"), longPlan.best);
+
+// A 0.0.0 placeholder publish must never be offered as a switch target.
+const junk = planPluginVersions(
+	{ name: "p", version: "0.5.7", compatible: false, declared: { "engines.dsh": LEGACY } },
+	packument("p", [["0.5.7", LEGACY_STRICT], ["0.0.0-stage", null], ["0.4.4", MODERN]]),
+	"0.3.0-rc.1",
+	{ evaluator: evaluate }
+);
+check("a placeholder publish is never suggested", junk.best === "0.4.4" && junk.status === "rollback", junk);
+check("the placeholder is dropped from the version list", junk.versions.every((entry) => entry.version !== "0.0.0-stage"), junk.versions);
+const junkOnly = planPluginVersions(
+	{ name: "p", version: "0.5.7", compatible: false, declared: { "engines.dsh": LEGACY } },
+	packument("p", [["0.5.7", LEGACY_STRICT], ["0.0.0-stage", null]]),
+	"0.3.0-rc.1",
+	{ evaluator: evaluate }
+);
+check("a placeholder-only history blocks the plan", junkOnly.best === null && junkOnly.status === "blocked", junkOnly);
+
+// A registry manifest that disagrees with the installed one must not suggest the
+// installed version as its own fix.
+const sameVersion = planPluginVersions(
+	{ name: "p", version: "0.5.7", compatible: false, declared: { "engines.dsh": LEGACY } },
+	packument("p", [["0.5.7", MODERN]]),
+	"0.3.0-rc.1",
+	{ evaluator: evaluate }
+);
+check("the installed version is never its own fix", sameVersion.best === null && sameVersion.status === "blocked", sameVersion);
 
 // --- registry access ---------------------------------------------------------
 let calls = 0;
@@ -184,6 +246,19 @@ const blockedPlan = await pluginUpgradePlan(
 );
 check("a plugin with no compatible release blocks the plan", blockedPlan.plan.verdict === "blocked" && blockedPlan.plan.summary.blocked === 1, blockedPlan.plan.verdict);
 
+// A plugin the profile does not load cannot break an update.
+const disabledPlan = await pluginUpgradePlan(
+	{ pluginManager: { listBundles: async () => [{ name: "off", installed: true, version: "0.35.1", enabled: false }] } },
+	"0.2.2-rc.5",
+	{
+		evaluator: evaluate,
+		readManifest: () => ({ manifest: { name: "off", version: "0.35.1", engines: { dsh: MODERN } } }),
+		fetch: async () => ({ status: 200, ok: true, json: async () => packument("off", [["0.35.1", MODERN]]) }),
+		registry: "https://r.test"
+	}
+);
+check("a disabled plugin cannot block the update", disabledPlan.plan.verdict === "safe" && disabledPlan.plan.summary.blocked === 1, disabledPlan.plan.verdict);
+
 const noManager = await pluginUpgradePlan({}, "0.3.0", { evaluator: evaluate });
 check("a host without the plugin manager degrades", noManager.ok === false && noManager.error.code === "plugin-manager-unavailable", noManager);
 
@@ -212,6 +287,16 @@ const applyOptions = {
 	fetch: async () => ({ status: 200, ok: true, json: async () => packument("bad", [["0.35.1", MODERN], ["0.33.0", LEGACY]]) })
 };
 try {
+	writeFileSync(join(profileDir, "package.json"), JSON.stringify({ name: "web-profile", dependencies: { bad: "github:someone/bad" } }));
+	const fromGit = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, applyOptions);
+	check("a git dependency is never rewritten", fromGit.ok === false && fromGit.error.code === "not-from-registry", fromGit);
+	writeFileSync(join(profileDir, "package.json"), JSON.stringify({ name: "web-profile", dependencies: { bad: "0.35.1" } }));
+
+	const badName = await applyPluginVersion(applyCtx, { name: "bad;calc", version: "0.33.0", confirm: true }, applyOptions);
+	check("a name with shell syntax is refused", badName.ok === false && badName.error.code === "invalid-name", badName);
+	const badFetchName = await fetchPackument("bad$(id)", { fetch: fakeFetch, registry: "https://r.test" });
+	check("the packument reader refuses an unsafe name", badFetchName.ok === false && badFetchName.error.code === "invalid-name", badFetchName);
+
 	const noConfirm = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0" }, applyOptions);
 	check("a switch without confirmation is refused", noConfirm.ok === false && noConfirm.error.code === "confirmation-required", noConfirm);
 
@@ -247,6 +332,14 @@ try {
 	check("a verified switch reports what landed", applied.ok === true && applied.action.installed === "0.33.0" && applied.action.previous === "0.35.1", applied);
 	check("a switch asks for a restart", applied.ok === true && applied.action.restartRequired === true, applied.action);
 	check("the result is re-evaluated against the host", applied.ok === true && applied.action.status === "ok", applied.action);
+
+	const redacted = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, Object.assign({}, applyOptions, {
+		runInstall: async () => {
+			writeInstalled("0.33.0");
+			return { ok: true, exitCode: 0, output: "+ bad 0.33.0 from https://user:s3cret@r.test/bad?token=abc123def" };
+		}
+	}));
+	check("an install log never carries credentials", redacted.ok === true && redacted.action.log.indexOf("s3cret") === -1 && redacted.action.log.indexOf("abc123def") === -1, redacted.action && redacted.action.log);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
