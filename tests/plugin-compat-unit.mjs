@@ -1,5 +1,5 @@
 /** Unit tests for the pre-update plugin compatibility probe. */
-import { evaluateManifestCompatibility, satisfiesRange, checkPluginCompatibility } from "../lib/plugin-compat.js";
+import { evaluateManifestCompatibility, satisfiesRange, checkPluginCompatibility, pluginCompatibilityReport } from "../lib/plugin-compat.js";
 
 const failures = [];
 function check(label, condition, detail) {
@@ -108,6 +108,99 @@ const listFailure = await checkPluginCompatibility({ pluginManager: { listBundle
 check("list failure is reported", listFailure.ok === false && listFailure.error.code === "list-failed" && listFailure.error.message === "boom", listFailure);
 const invalid = await checkPluginCompatibility(ctx, "");
 check("empty target version is rejected", invalid.ok === false && invalid.error.code === "invalid-version", invalid);
+
+// --- full compatibility report -----------------------------------------------
+const reportBundles = [
+	{ name: "dsh-compatible", version: "1.0.0", installed: true, enabled: true, availability: "profile" },
+	{ name: "dsh-incompatible", version: "2.0.0", installed: true, enabled: true, availability: "profile" },
+	{ name: "dsh-peer-only", version: "3.0.0", installed: true, enabled: false, availability: "profile" },
+	{ name: "dsh-silent", version: "4.0.0", installed: true, enabled: true, availability: "profile" },
+	{ name: "dsh-broken", version: "5.0.0", installed: true, enabled: true, availability: "profile" },
+	{ name: "dsh-exploding", version: "6.0.0", installed: true, enabled: true, availability: "profile" },
+	{ name: "dsh-missing", version: "7.0.0", installed: true, enabled: true, availability: "missing" }
+];
+const reportManifests = {
+	"dsh-compatible": { name: "dsh-compatible", version: "1.0.0", engines: { dsh: "^0.2.2-rc.5" } },
+	"dsh-incompatible": { name: "dsh-incompatible", version: "2.0.0", engines: { dsh: ">=0.3.0" }, peerDependencies: { "@deepseek-ai/dsh": ">=0.2.0" } },
+	"dsh-peer-only": { name: "dsh-peer-only", version: "3.0.0", peerDependencies: { "@deepseek-ai/dsh": ">=0.3.0", "@deepseek-ai/dsh-runtime": "^0.4.0", lodash: ">=9" } },
+	"dsh-silent": { name: "dsh-silent", version: "4.0.0", peerDependencies: { lodash: ">=9" } },
+	"dsh-exploding": { name: "dsh-exploding", version: "6.0.0", engines: { dsh: ">=0.2.0" } }
+};
+const reportCtx = { pluginManager: { listBundles: async () => reportBundles } };
+const report = await pluginCompatibilityReport(reportCtx, "0.2.2-rc.5", {
+	hostVersion: "0.2.2-rc.5",
+	now: "2026-12-14T00:00:00.000Z",
+	readManifest(bundle) {
+		if (bundle.name === "dsh-broken") throw new Error("manifest unreadable");
+		const manifest = reportManifests[bundle.name];
+		return manifest ? { manifest, version: manifest.version } : null;
+	},
+	evaluator(manifest, target) {
+		if (manifest.name === "dsh-exploding") throw new Error("evaluator exploded");
+		return evaluateManifestCompatibility(manifest, target);
+	}
+});
+check("report succeeds", report.ok === true && report.action === "plugin-compat-report", report);
+check("report lists every installed non-missing bundle", report.report && report.report.total === 6 && report.report.plugins.length === 6, report.report);
+check("report echoes the target and host", report.report.target === "0.2.2-rc.5" && report.report.hostVersion === "0.2.2-rc.5", report.report);
+check("report uses the injected clock", report.report.generatedAt === "2026-12-14T00:00:00.000Z", report.report.generatedAt);
+const byName = Object.fromEntries(report.report.plugins.map((plugin) => [plugin.name, plugin]));
+check("report is sorted by plugin name", report.report.plugins.map((plugin) => plugin.name).join(",") === "dsh-broken,dsh-compatible,dsh-exploding,dsh-incompatible,dsh-peer-only,dsh-silent", report.report.plugins.map((plugin) => plugin.name));
+check("ok keeps the declared range, not the target", byName["dsh-compatible"] && byName["dsh-compatible"].status === "ok" && byName["dsh-compatible"].requirements["engines.dsh"] === "^0.2.2-rc.5", byName["dsh-compatible"]);
+check("incompatible keeps the declared range", byName["dsh-incompatible"] && byName["dsh-incompatible"].status === "incompatible" && byName["dsh-incompatible"].requirements["engines.dsh"] === ">=0.3.0" && !Object.values(byName["dsh-incompatible"].requirements).includes("0.2.2-rc.5"), byName["dsh-incompatible"]);
+check("engines.dsh takes precedence over peers", !("peerDependencies.@deepseek-ai/dsh" in byName["dsh-incompatible"].requirements), byName["dsh-incompatible"]);
+check("peer-only plugins use DSH peer ranges", byName["dsh-peer-only"] && byName["dsh-peer-only"].status === "incompatible" && byName["dsh-peer-only"].requirements["peerDependencies.@deepseek-ai/dsh"] === ">=0.3.0" && byName["dsh-peer-only"].requirements["peerDependencies.@deepseek-ai/dsh-runtime"] === "^0.4.0" && !("peerDependencies.lodash" in byName["dsh-peer-only"].requirements), byName["dsh-peer-only"]);
+check("undeclared plugins keep an empty requirements object", byName["dsh-silent"] && byName["dsh-silent"].status === "undeclared" && Object.keys(byName["dsh-silent"].requirements).length === 0, byName["dsh-silent"]);
+check("an unreadable manifest becomes a row instead of throwing", byName["dsh-broken"] && byName["dsh-broken"].status === "unreadable" && Object.keys(byName["dsh-broken"].requirements).length === 0, byName["dsh-broken"]);
+check("one throwing evaluator degrades only that row", byName["dsh-exploding"] && byName["dsh-exploding"].status === "unreadable" && byName["dsh-compatible"].status === "ok", report.report.plugins);
+check("report counts checked and skipped manifests", report.report.checked === 4 && report.report.skipped === 2, report.report);
+
+const reportNoManager = await pluginCompatibilityReport({}, "0.2.2-rc.5");
+check("a report without a plugin manager is structured", reportNoManager.ok === false && reportNoManager.error.code === "plugin-manager-unavailable", reportNoManager);
+const reportListFailure = await pluginCompatibilityReport({ pluginManager: { listBundles: async () => { throw new Error("boom"); } } }, "0.2.2-rc.5");
+check("a report list failure is structured", reportListFailure.ok === false && reportListFailure.error.code === "list-failed" && reportListFailure.error.message === "boom", reportListFailure);
+for (const badTarget of ["", "   ", null, 42, "0.3", "0.3.0.1", "latest", "v"]) {
+	const badReport = await pluginCompatibilityReport(reportCtx, badTarget);
+	check("report rejects target " + JSON.stringify(badTarget), badReport.ok === false && badReport.error.code === "invalid-version", badReport);
+}
+
+// --- an incompatible row names only the range that rejects the target --------
+const mixedCtx = {
+	pluginManager: {
+		listBundles: async () => [
+			{ name: "dsh-mixed", version: "8.0.0", installed: true, enabled: true, availability: "profile" }
+		]
+	}
+};
+const mixedManifest = {
+	name: "dsh-mixed",
+	version: "8.0.0",
+	peerDependencies: { "@deepseek-ai/dsh": "^0.2.2-rc.5", "@deepseek-ai/dsh-runtime": ">=0.9.0" }
+};
+const mixedRead = () => ({ manifest: mixedManifest, version: mixedManifest.version });
+const mixedReport = await pluginCompatibilityReport(mixedCtx, "0.2.2-rc.5", {
+	readManifest: mixedRead,
+	evaluator: (manifest, target) => evaluateManifestCompatibility(manifest, target)
+});
+const mixedRow = mixedReport.report.plugins[0];
+check("a mixed peer set reports only the unmet range", mixedRow.status === "incompatible"
+	&& mixedRow.requirements["peerDependencies.@deepseek-ai/dsh-runtime"] === ">=0.9.0"
+	&& !("peerDependencies.@deepseek-ai/dsh" in mixedRow.requirements), mixedRow);
+
+// dsh-app-boot names the bare package; the panel must see one key shape.
+const bareReport = await pluginCompatibilityReport(mixedCtx, "0.2.2-rc.5", {
+	readManifest: mixedRead,
+	evaluator: () => ({ name: "dsh-mixed", version: "8.0.0", requirements: { "@deepseek-ai/dsh": ">=0.3.0" } })
+});
+const bareRow = bareReport.report.plugins[0];
+check("an evaluator naming the bare package is normalized",
+	bareRow.status === "incompatible" && bareRow.requirements["peerDependencies.@deepseek-ai/dsh"] === ">=0.3.0", bareRow);
+
+const prefixedReport = await pluginCompatibilityReport(mixedCtx, " v0.2.2-rc.5 ", {
+	readManifest: mixedRead,
+	evaluator: (manifest, target) => evaluateManifestCompatibility(manifest, target)
+});
+check("a v-prefixed complete version is accepted", prefixedReport.ok === true && prefixedReport.report.target === "v0.2.2-rc.5", prefixedReport);
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));

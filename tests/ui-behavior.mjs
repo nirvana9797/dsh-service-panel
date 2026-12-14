@@ -128,6 +128,21 @@ const server = {
 	latest: "0.2.2-rc.5",
 	compat: { total: 0, checked: 0, skipped: 0, plugins: [] },
 	compatError: null,
+	compatReportError: null,
+	compatReport: {
+		target: "0.2.2-rc.5",
+		hostVersion: "0.2.2-rc.5",
+		generatedAt: "2026-12-14T00:00:00.000Z",
+		total: 4,
+		checked: 4,
+		skipped: 0,
+		plugins: [
+			{ name: "dsh-legacy", version: "2.0.0", enabled: false, status: "incompatible", requirements: { "engines.dsh": ">=0.3.0" } },
+			{ name: "dsh-unreadable", version: null, enabled: true, status: "unreadable", requirements: {} },
+			{ name: "dsh-silent", version: "4.0.0", enabled: true, status: "undeclared", requirements: {} },
+			{ name: "dsh-compatible", version: "1.0.0", enabled: true, status: "ok", requirements: { "peerDependencies.@deepseek-ai/dsh": "^0.2.2-rc.5" } }
+		]
+	},
 	active: [],
 	history: null,
 	scheduledStop: null,
@@ -188,6 +203,16 @@ const fetchStub = async function (url, init) {
 		result = server.compatError === null
 			? { ok: true, compatibility: Object.assign({}, server.compat, { target: body.payload && body.payload.version }) }
 			: { ok: false, error: { code: "check-failed", message: server.compatError } };
+	} else if (body.method === "plugin-compat-report") {
+		result = server.compatReportError === null
+			? {
+				ok: true,
+				action: "plugin-compat-report",
+				report: Object.assign({}, server.compatReport, {
+					target: body.payload && body.payload.version ? body.payload.version : server.compatReport.target
+				})
+			}
+			: { ok: false, error: server.compatReportError };
 	} else if (!server.online) {
 		throw new Error("connection refused");
 	} else if (body.method === "stop" && body.payload && (body.payload.delayMs || body.payload.waitForIdle)) {
@@ -935,6 +960,47 @@ server.latest = "0.2.2-rc.5";
 server.compat = { total: 0, checked: 0, skipped: 0, plugins: [] };
 server.compatError = null;
 
+// --- full compatibility inventory -------------------------------------------
+resetPanel();
+openCard();
+await settle();
+const reportEntryCard = render();
+check("the panel exposes the compatibility inventory", findByText(reportEntryCard, "查看兼容性") !== null, textOf(reportEntryCard));
+const reportCallsBefore = rpcCalls.filter((call) => call.method === "plugin-compat-report").length;
+findByText(reportEntryCard, "查看兼容性").props.onClick();
+const reportCard = render();
+const viewElement = findComponent(reportCard, "PluginCompatibilityView");
+check("the inventory mounts inline", viewElement !== null, "PluginCompatibilityView");
+check("the inventory receives the installed version", viewElement !== null && viewElement.props.version === "0.2.2-rc.5", viewElement && viewElement.props);
+const viewHookBase = hookIndex;
+hookIndex = viewHookBase;
+viewElement.type(viewElement.props);
+const reportCalls = rpcCalls.filter((call) => call.method === "plugin-compat-report");
+const reportCall = reportCalls[reportCalls.length - 1];
+check("the inventory asks the host for the current version", reportCalls.length === reportCallsBefore + 1 && reportCall !== undefined && reportCall.payload && reportCall.payload.version === "0.2.2-rc.5", JSON.stringify(reportCall && reportCall.payload));
+await settle();
+hookIndex = viewHookBase;
+const reportViewText = textOf(viewElement.type(viewElement.props));
+check("the inventory renders inline", reportViewText.includes("插件兼容性") && reportViewText.includes("仅看不兼容"), reportViewText);
+check("the inventory shows every compatibility status", ["兼容", "不兼容", "未声明", "无法读取"].every((label) => reportViewText.includes(label)), reportViewText);
+check("the inventory keeps declared ranges visible", reportViewText.includes("engines.dsh: >=0.3.0") && reportViewText.includes("peerDependencies.@deepseek-ai/dsh: ^0.2.2-rc.5"), reportViewText);
+check("the inventory summary counts every row", reportViewText.includes("共 4 个插件，其中 1 个不兼容，1 个无法读取"), reportViewText);
+
+// A rejected target version must be explained in the panel's language instead
+// of echoing the host's English diagnostic.
+server.compatReportError = { code: "invalid-version", message: "\"0.3\" is not a complete version; expected something like 0.3.0" };
+hookIndex = viewHookBase;
+const recheckButton = findByText(viewElement.type(viewElement.props), "检查");
+check("the inventory offers a re-check", recheckButton !== null, "检查");
+recheckButton.props.onClick();
+await settle();
+hookIndex = viewHookBase;
+const rejectedText = textOf(viewElement.type(viewElement.props));
+check("a rejected target version is explained", rejectedText.includes("目标版本不合法"), rejectedText);
+server.compatReportError = null;
+
+check("compatibility view never opens a blocking dialog", !["alert(", "confirm(", "prompt(", "window.alert(", "window.confirm(", "window.prompt("].some((needle) => code.includes(needle)), "alert/confirm/prompt are forbidden");
+
 // --- another tab ending the service is reported here too --------------------
 resetPanel();
 openCard();
@@ -951,6 +1017,7 @@ check("a peer closing still counts down", peerText.includes("本页也会失效�
 const css = styleTags.length === 1 ? styleTags[0].textContent : "";
 check("primary button paints with the accent hook", /\.dsc-btn-primary\{[^}]*background:var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
 check("the on toggle paints with the accent hook", /\.dsc-toggle\[data-on='true'\]\{[^}]*var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
+check("the incompatible status pill paints the error token", /\.dsc-chip\[data-state='incompatible'\]\{[^}]*--dsw-alias-state-error-primary/.test(css), css.slice(0, 200));
 check("no rule hardcodes the old blue gradient", !css.includes("#5b8def"), "the gradient literal is gone");
 check("danger button tints the theme error token instead of a fixed red fill", /\.dsc-btn-danger\{[^}]*background:color-mix\(in srgb,var\(--dsc-danger,var\(--dsw-alias-state-error-primary,#e5484d\)\) 11%,transparent\)/.test(css) && !css.includes("#fb8a7a"), css.slice(0, 200));
 check("primary button has a hover lift", css.includes(".dsc-btn-primary:hover:not(:disabled)"));

@@ -240,6 +240,28 @@ check("a compatible target reports no plugins", compatClean.ok === true && compa
 const compatInvalid = JSON.parse((await call("POST", "check-plugin-compat", {})).body).result;
 check("a missing target version is rejected", compatInvalid.ok === false && compatInvalid.error.code === "invalid-version", compatInvalid);
 
+// --- full compatibility report -----------------------------------------------
+const reportRes = await call("POST", "plugin-compat-report", { version: "0.2.3" });
+check("plugin-compat-report answers 200", reportRes.statusCode === 200, reportRes.statusCode);
+const report = JSON.parse(reportRes.body).result;
+check("plugin-compat-report succeeds", report.ok === true && report.action === "plugin-compat-report", report);
+check("plugin-compat-report returns every installed bundle", report.report && Array.isArray(report.report.plugins) && report.report.total === 3, report.report);
+check("plugin-compat-report echoes the target version", report.report && report.report.target === "0.2.3", report.report);
+check("plugin-compat-report marks legacy requirements incompatible", report.report && report.report.plugins.some((plugin) => plugin.name === "dsh-old" && plugin.status === "incompatible" && plugin.requirements["peerDependencies.@deepseek-ai/dsh"] === ">=0.3.0"), report.report && report.report.plugins);
+check("plugin-compat-report keeps compatible plugins", report.report && report.report.plugins.some((plugin) => plugin.name === "dsh-good" && plugin.status === "ok"), report.report && report.report.plugins);
+let reportNoManager;
+const manager = ctx.pluginManager;
+delete ctx.pluginManager;
+try {
+	reportNoManager = JSON.parse((await call("POST", "plugin-compat-report", { version: "0.2.3" })).body).result;
+} finally {
+	ctx.pluginManager = manager;
+}
+check("a report without a plugin manager is structured", reportNoManager.ok === false && reportNoManager.error.code === "plugin-manager-unavailable", reportNoManager);
+
+	const reportPartial = JSON.parse((await call("POST", "plugin-compat-report", { version: "0.3" })).body).result;
+	check("plugin-compat-report rejects a partial target version", reportPartial.ok === false && reportPartial.error.code === "invalid-version", reportPartial);
+
 // --- log listing and the preference store ------------------------------------
 // These endpoints are read-only or refuse before touching the disk, so the
 // smoke test exercises the dispatch without scheduling a real restart.
@@ -254,7 +276,7 @@ check("a log read without an id is refused", unknownLog.ok === false && unknownL
 
 const prefs = JSON.parse((await call("POST", "get-prefs")).body).result;
 check("get-prefs answers ok", prefs.ok === true && prefs.prefs && typeof prefs.prefs.channel === "string", prefs);
-check("get-prefs offers the channels", Array.isArray(prefs.channels) && prefs.channels.includes("latest") && prefs.channels.includes("rc"), prefs.channels);
+check("get-prefs offers the published channels", Array.isArray(prefs.channels) && prefs.channels.includes("latest") && prefs.channels.includes("next") && prefs.channels.includes("alpha") && !prefs.channels.includes("rc"), prefs.channels);
 const badChannel = JSON.parse((await call("POST", "set-prefs", { channel: "nightly" })).body).result;
 check("an unknown channel is refused", badChannel.ok === false && badChannel.error.code === "invalid-channel", badChannel);
 const badPin = JSON.parse((await call("POST", "set-prefs", { pin: "latest" })).body).result;
@@ -265,10 +287,13 @@ const reread = JSON.parse((await call("POST", "get-prefs")).body).result;
 check("a preference survives the round trip", reread.prefs.channel === "next" && reread.prefs.pin === "0.9.9", reread.prefs);
 const cleared = JSON.parse((await call("POST", "set-prefs", { pin: null })).body).result;
 check("a null pin clears only the pin", cleared.ok === true && cleared.prefs.pin === null && cleared.prefs.channel === "next", cleared);
+const legacy = JSON.parse((await call("POST", "set-prefs", { channel: "rc" })).body).result;
+check("a legacy rc channel is stored as next", legacy.ok === true && legacy.prefs.channel === "next", legacy);
 const backToLatest = JSON.parse((await call("POST", "set-prefs", { channel: "latest" })).body).result;
 check("a channel patch keeps the other field", backToLatest.ok === true && backToLatest.prefs.channel === "latest" && backToLatest.prefs.pin === null, backToLatest);
 const afterPrefs = JSON.parse((await call("POST", "status")).body).result;
 check("status reports the stored preferences", afterPrefs.status.prefs.channel === "latest" && afterPrefs.status.prefs.pin === null, afterPrefs.status.prefs);
+check("status offers the channels", Array.isArray(afterPrefs.status.channels) && afterPrefs.status.channels.includes("alpha"), afterPrefs.status.channels);
 check("status offers a rollback slot", afterPrefs.status.rollback !== null && typeof afterPrefs.status.rollback.available === "boolean", afterPrefs.status.rollback);
 check("status reports no scheduled restart", afterPrefs.status.scheduledRestart === null, afterPrefs.status.scheduledRestart);
 const nothingScheduled = JSON.parse((await call("POST", "cancel-schedule")).body).result;

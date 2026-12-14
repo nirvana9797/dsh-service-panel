@@ -12,7 +12,7 @@ With autostart enabled you can also decide separately **whether to open the DSH 
 
 A **safety gate** is on by default: while sessions or background jobs are running, restart and stop are **refused outright** (not a dialog that leaves the judgement to you). Stops can be **delayed** or **wait for idle**; every restart is recorded in the history, and failures tell you why.
 
-It also supports **scheduled restarts** — in 5 / 15 / 30 / 60 minutes or a custom 1–60-minute delay, or fixed to a **daily / weekly time** (the plan is persisted, survives restarts, and can be cancelled at any time before it fires) — **rollback to the previous version** (using the old version recorded in the restart history, through the same restart path; if an update installs but the new process never comes up, it **rolls back once automatically**), and **update channels with version pinning** (`latest` / `next` / `rc`, or pin an exact version). Diagnostics come with **actionable suggestions** — which log to read, open the log directory, roll back, clear the pin — each with the reason it is suggested; the whole set can also be **exported as a ZIP** (tokens redacted).
+It also supports **scheduled restarts** — in 5 / 15 / 30 / 60 minutes or a custom 1–60-minute delay, or fixed to a **daily / weekly time** (the plan is persisted, survives restarts, and can be cancelled at any time before it fires) — **rollback to the previous version** (using the old version recorded in the restart history, through the same restart path; if an update installs but the new process never comes up, it **rolls back once automatically**), and **update channels with version pinning** (`latest` / `next` / `alpha`, or pin an exact version). Diagnostics come with **actionable suggestions** — which log to read, open the log directory, roll back, clear the pin — each with the reason it is suggested; the whole set can also be **exported as a ZIP** (tokens redacted).
 
 ## UI
 
@@ -140,6 +140,15 @@ The panel turns two of them into buttons: "View log" under the diagnosis banner 
 
 Failures come with a plain sentence (`below the required v20`, `not enough space for the update`), so there is no guessing from error codes. When the host is older than the panel it does not blank the page either: it says "Self-check failed: unknown method".
 
+### Plugin compatibility check
+
+The "Plugin compatibility" view in Settings lists **every installed plugin**, not just the failures, with its declared DSH version range and status:
+
+- The declared range comes from `engines.dsh` first, otherwise from `@deepseek-ai/dsh*` in `peerDependencies`; plugins without a declaration are marked "Undeclared", and plugins whose manifest cannot be read are marked "Unreadable" and listed separately.
+- Statuses are "Compatible / Incompatible / Undeclared / Unreadable". Checks use the **currently running DSH version** by default; you can also enter a target version (for example, a pre-check before upgrading to `0.3.0`); it must be a complete version, so a shorthand like `0.3` is rejected.
+- Incompatible plugins are named explicitly along with the range that actually rejects the target, so an upgrade or rollback immediately shows which plugin is out of step.
+- This is **read-only probing**: it never changes, installs or removes plugins, and it never blocks an update; an unreadable manifest does not fail the whole report — that plugin is simply listed on its own.
+
 ### Diagnostics bundle
 
 "Export bundle" on the right of the "Diagnostics" row packs everything needed for one troubleshooting round into a ZIP (`export-bundle`):
@@ -188,7 +197,7 @@ Installing a new version whose process never comes up is the worst kind of failu
 
 ### Update channel and version pinning
 
-The **update channel** decides which npm dist-tag is queried: `latest` (default) / `next` / `rc`. Whichever is selected, `check-update` queries that tag and the result still goes into the 30-second cache (the cache key includes the channel, so switching channels never returns a stale result).
+The **update channel** decides which npm dist-tag is queried: `latest` (default) / `next` / `alpha`. Whichever is selected, `check-update` queries that tag and the result still goes into the 30-second cache (the cache key includes the channel, so switching channels never returns a stale result). A stored `rc` is treated as `next`: dsh publishes its release candidates under the `next` dist-tag, and npm never had an `rc` tag.
 
 **Pinning a version** is harder: once `x.y.z` is set the plugin **never asks npm at all** and compares that version with the installed one, suggesting an update / rollback when they differ. Good for "this machine stays on this version". A bad format (say `latest`) is reported inline as "invalid version format" and not written; "Clear" empties the pin and follows the channel again.
 
@@ -210,7 +219,7 @@ The host Settings gains a "Service control" page: a bar at the top with **Star �
 | **Copy diagnostics / Run self-check** | Browser | The first assembles version, runtime state, resource usage, scheduled restarts, rollback and preferences into text on the clipboard, plus a set of **actionable suggestions** (which log to read / open the log directory / roll back / clear the pin); it **excludes the launch command line and environment variables**, so it can go straight into an issue. The second opens the self-check report on the right of the same row |
 | **Plugin version / update** | npm | Not in a row below but the pill on the right of the top bar: it always shows the current version and runs `npm view dsh-service-panel@latest version` when clicked, comparing only this plugin's own package; a newer version turns it into `x → y` with a hint to restart once after installing |
 | **Log file** | Host | Opens the log viewer: host startup logs and recent restart logs, body limited to the last 128 KB; the list is id-based and the browser cannot pass a path |
-| **Update channel** | Host | One of `latest` / `next` / `rc`, deciding which dist-tag is queried; stored in `settings.json` in the state directory |
+| **Update channel** | Host | One of `latest` / `next` / `alpha`, deciding which dist-tag is queried; stored in `settings.json` in the state directory |
 | **Pin version** | Host | Once `x.y.z` is set only that version is considered and npm is not queried; a bad format is reported inline and can be cleared in one click |
 | **Roll back to x.y.z** | Host | Only shown when the history has a record of a version change; two-step confirmation, installs the old version and restarts |
 | **Daily / weekly restart** | Host | Choose "Daily" or "Weekly" + weekday, enter `HH:MM` and click "Apply"; the plan is stored in `schedule.json` and re-armed after a host restart, and can be cleared in one click |
