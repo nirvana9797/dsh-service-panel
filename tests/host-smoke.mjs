@@ -274,6 +274,10 @@ check("a report without a plugin manager is structured", reportNoManager.ok === 
 	check("a switch to a partial version is refused", applyPartial.ok === false && applyPartial.error.code === "invalid-version", applyPartial);
 	const applySelf = JSON.parse((await call("POST", "plugin-version-apply", { name: "dsh-service-panel", version: "0.21.0", confirm: true })).body).result;
 	check("the panel refuses to replace itself", applySelf.ok === false && applySelf.error.code === "self-managed", applySelf);
+	const resolveBad = JSON.parse((await call("POST", "plugin-version-resolve", { name: "bad;calc", version: "0.2.2-rc.5" })).body).result;
+	check("the resolver refuses a shell-shaped package name", resolveBad.ok === false && resolveBad.error.code === "invalid-name", resolveBad);
+	const resolveNoName = JSON.parse((await call("POST", "plugin-version-resolve", { version: "0.2.2-rc.5" })).body).result;
+	check("the resolver needs a package name", resolveNoName.ok === false && resolveNoName.error.code === "invalid-name", resolveNoName);
 
 // --- log listing and the preference store ------------------------------------
 // These endpoints are read-only or refuse before touching the disk, so the
