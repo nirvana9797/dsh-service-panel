@@ -135,6 +135,8 @@ const server = {
 	compatReportError: null,
 	planError: null,
 	applyError: null,
+	resolveError: null,
+	resolveVersion: "1.9.0",
 	plan: {
 		target: "0.2.2-rc.5",
 		hostVersion: "0.2.2-rc.5",
@@ -240,6 +242,10 @@ const fetchStub = async function (url, init) {
 		result = server.applyError === null
 			? { ok: true, action: { name: body.payload.name, previous: "2.0.0", installed: body.payload.version, status: "ok", restartRequired: true } }
 			: { ok: false, error: server.applyError };
+	} else if (body.method === "plugin-version-resolve") {
+		result = server.resolveError === null
+			? { ok: true, resolution: { name: body.payload.name, target: body.payload.version, version: server.resolveVersion, deprecated: false, probes: 3, source: "npm" } }
+			: { ok: false, error: server.resolveError };
 	} else if (!server.online) {
 		throw new Error("connection refused");
 	} else if (body.method === "stop" && body.payload && (body.payload.delayMs || body.payload.waitForIdle)) {
@@ -1063,12 +1069,12 @@ hookIndex = viewHookBase;
 const rollbackTree = viewElement.type(viewElement.props);
 const rollbackButton = findByText(rollbackTree, "回退");
 check("an incompatible row offers a direct rollback", rollbackButton !== null, textOf(rollbackTree));
-const rollbackPlanCallsBefore = rpcCalls.filter((call) => call.method === "plugin-version-plan").length;
+const rollbackResolveCallsBefore = rpcCalls.filter((call) => call.method === "plugin-version-resolve").length;
 rollbackButton.props.onClick();
 await settle();
-const rollbackPlanCalls = rpcCalls.filter((call) => call.method === "plugin-version-plan");
-const rollbackPlanCall = rollbackPlanCalls[rollbackPlanCalls.length - 1];
-check("the rollback plans against the running version", rollbackPlanCalls.length === rollbackPlanCallsBefore + 1 && rollbackPlanCall.payload.version === "0.2.2-rc.5", JSON.stringify(rollbackPlanCall && rollbackPlanCall.payload));
+const rollbackResolveCalls = rpcCalls.filter((call) => call.method === "plugin-version-resolve");
+const rollbackResolveCall = rollbackResolveCalls[rollbackResolveCalls.length - 1];
+check("the rollback asks the host for a release that accepts the running version", rollbackResolveCalls.length === rollbackResolveCallsBefore + 1 && rollbackResolveCall.payload.name === "dsh-older" && rollbackResolveCall.payload.version === "0.2.2-rc.5", JSON.stringify(rollbackResolveCall && rollbackResolveCall.payload));
 hookIndex = viewHookBase;
 const confirmTree = viewElement.type(viewElement.props);
 check("the rollback asks for a second confirmation", textOf(confirmTree).includes("回退到 1.9.0") && findByText(confirmTree, "确认回退") !== null, textOf(confirmTree));
@@ -1081,6 +1087,19 @@ check("the confirmed rollback installs the suggested release", rollbackApplyCall
 hookIndex = viewHookBase;
 const doneTree = viewElement.type(viewElement.props);
 check("the rollback reports the new version", textOf(doneTree).includes("已回退到 1.9.0"), textOf(doneTree));
+
+// A lookup that cannot reach the registry must say so instead of pretending
+// that no release exists.
+server.resolveError = { code: "registry-error", message: "npm did not answer within 60000ms" };
+hookIndex = viewHookBase;
+const failTree = viewElement.type(viewElement.props);
+const failButton = findByText(failTree, "回退");
+if (failButton !== null) failButton.props.onClick();
+await settle();
+hookIndex = viewHookBase;
+const failNote = textOf(viewElement.type(viewElement.props));
+check("an unreachable registry is explained instead of reported as no release", failNote.includes("读不到 npm 上的版本信息"), failNote);
+server.resolveError = null;
 
 // A rejected target version must be explained in the panel's language instead
 // of echoing the host's English diagnostic.

@@ -9,7 +9,8 @@ import {
 	fetchPackument,
 	planPluginVersions,
 	pluginUpgradePlan,
-	registryBase
+	registryBase,
+	resolveVersionViaNpm
 } from "../lib/plugin-upgrade.js";
 
 const failures = [];
@@ -362,6 +363,105 @@ try {
 	check("a second click cannot start a second installer", peak === 1 && together.filter((item) => item.ok === true).length === 1 && together.some((item) => item.ok === false && item.error.code === "busy"), together);
 } finally {
 	rmSync(root, { recursive: true, force: true });
+}
+
+// The npm CLI is the fallback registry reader: a host whose own fetch cannot
+// reach the registry still learns which release accepts the running dsh.
+function npmRunner(versions, manifests) {
+	return function (args) {
+		const spec = String(args[1] || "");
+		const at = spec.indexOf("@", 1);
+		if (at === -1) return { ok: true, exitCode: 0, text: JSON.stringify({ versions: versions }) };
+		const version = spec.slice(at + 1);
+		if (!manifests[version]) return { ok: false, exitCode: 1, text: "" };
+		return { ok: true, exitCode: 0, text: JSON.stringify(manifests[version]) };
+	};
+}
+
+// Offline by construction: both network legs are stubbed out, so only the
+// injected npm runner can answer.
+const blockedFetch = async () => { throw new Error("blocked by the host"); };
+const blockedChild = async () => ({ ok: false, error: { code: "registry-error", message: "blocked by the host" } });
+function offline(extra) {
+	return Object.assign({ fetch: blockedFetch, childFetch: blockedChild }, extra);
+}
+
+const fastPackument = {
+	versions: {
+		"0.35.1": { version: "0.35.1", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } },
+		"0.33.0": { version: "0.33.0", engines: { dsh: ">=0.2.2-rc.3 <0.3.0" } }
+	}
+};
+const fast = await resolveVersionViaNpm("dsh-fast", "0.2.2-rc.5", {
+	fetch: async () => ({ ok: true, status: 200, json: async () => fastPackument }),
+	childFetch: blockedChild,
+	npm: () => { throw new Error("the CLI must not run when the packument arrives"); }
+});
+check("a reachable registry answers from one packument", fast.ok === true && fast.resolution.version === "0.33.0" && fast.resolution.source === "packument" && fast.resolution.probes === 0, fast);
+
+const legacyManifests = {
+	"0.35.1": { version: "0.35.1", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } },
+	"0.34.1": { version: "0.34.1", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } },
+	"0.34.0": { version: "0.34.0", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } },
+	"0.33.0": { version: "0.33.0", engines: { dsh: ">=0.2.2-rc.3 <0.3.0" } }
+};
+const resolved = await resolveVersionViaNpm("dsh-better-sidebar", "0.2.2-rc.5", offline({
+	npm: npmRunner(["0.35.1", "0.34.1", "0.34.0", "0.33.0"], legacyManifests)
+}));
+check("the npm fallback names the newest release the host accepts", resolved.ok === true && resolved.resolution.version === "0.33.0" && resolved.resolution.probes === 4, resolved);
+
+const deprecatedLast = await resolveVersionViaNpm("dsh-better-sidebar", "0.2.2-rc.5", offline({
+	npm: npmRunner(["0.33.0", "0.32.0"], {
+		"0.33.0": { version: "0.33.0", engines: { dsh: ">=0.2.2-rc.3 <0.3.0" }, deprecated: "broken" },
+		"0.32.0": { version: "0.32.0", engines: { dsh: ">=0.2.0 <0.3.0" } }
+	})
+}));
+check("a deprecated release is only used when nothing else fits", deprecatedLast.ok === true && deprecatedLast.resolution.version === "0.32.0" && deprecatedLast.resolution.deprecated === false, deprecatedLast);
+
+const nothingFits = await resolveVersionViaNpm("dsh-better-sidebar", "0.2.2-rc.5", offline({
+	npm: npmRunner(["0.35.1"], legacyManifests)
+}));
+check("a plugin with no release for the host reports not-found", nothingFits.ok === false && nothingFits.error.code === "not-found", nothingFits);
+
+const listDown = await resolveVersionViaNpm("dsh-better-sidebar", "0.2.2-rc.5", offline({
+	npm: () => ({ ok: false, exitCode: 1, text: "" })
+}));
+check("an npm that cannot answer reports a registry error", listDown.ok === false && listDown.error.code === "registry-error", listDown);
+
+const shellName = await resolveVersionViaNpm("bad;calc", "0.2.2-rc.5", offline({ npm: npmRunner([], {}) }));
+check("the fallback refuses a shell-shaped name", shellName.ok === false && shellName.error.code === "invalid-name", shellName);
+
+const partialTarget = await resolveVersionViaNpm("dsh-better-sidebar", "0.2", offline({ npm: npmRunner([], {}) }));
+check("the fallback refuses a partial target version", partialTarget.ok === false && partialTarget.error.code === "invalid-version", partialTarget);
+
+// A plan must not turn every row into "blocked" when the host cannot fetch:
+// the CLI fallback still names the release that works.
+const fallbackRoot = mkdtempSync(join(tmpdir(), "dsh-upgrade-fallback-"));
+const fallbackProfile = join(fallbackRoot, "profile");
+mkdirSync(join(fallbackProfile, "node_modules", "dsh-better-sidebar"), { recursive: true });
+writeFileSync(join(fallbackProfile, "package.json"), JSON.stringify({ name: "profile", dependencies: { "dsh-better-sidebar": "0.35.1" } }));
+writeFileSync(join(fallbackProfile, "node_modules", "dsh-better-sidebar", "package.json"), JSON.stringify({ name: "dsh-better-sidebar", version: "0.35.1", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } }));
+try {
+	const fallbackCtx = {
+		pluginManager: { listBundles: async () => [{ name: "dsh-better-sidebar", version: "0.35.1", enabled: true, installed: true }] },
+		readManifest: (bundle) => ({
+			manifest: { name: bundle.name, version: "0.35.1", engines: { dsh: ">=0.3.0-rc.1 <0.4.0" } },
+			dir: join(fallbackProfile, "node_modules", "dsh-better-sidebar")
+		}),
+		profileContext: { dir: fallbackProfile }
+	};
+	const fallbackPlan = await pluginUpgradePlan(fallbackCtx, "0.2.2-rc.5", {
+		hostVersion: "0.2.2-rc.5",
+		fetch: blockedFetch,
+		childFetch: blockedChild,
+		npm: npmRunner(["0.35.1", "0.33.0"], legacyManifests)
+	});
+	const fallbackRow = fallbackPlan.ok === true
+		? (fallbackPlan.plan.plugins.filter((row) => row.name === "dsh-better-sidebar")[0] || null)
+		: null;
+	check("a plan falls back to the CLI when the host cannot fetch", fallbackRow !== null && fallbackRow.status === "rollback" && fallbackRow.best === "0.33.0", fallbackPlan.ok === true ? fallbackRow : fallbackPlan);
+} finally {
+	rmSync(fallbackRoot, { recursive: true, force: true });
 }
 
 if (failures.length > 0) {
