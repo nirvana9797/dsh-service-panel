@@ -1125,6 +1125,13 @@ planText = textOf(renderPlanView());
 check("a host without a plugin manager is explained", planText.includes("这个宿主没有暴露插件管理器"), planText);
 server.planError = null;
 
+server.planError = { code: "not-found", message: "unknown service-control endpoint: plugin-version-plan" };
+findByText(renderPlanView(), "生成版本方案").props.onClick();
+await settle();
+planText = textOf(renderPlanView());
+check("a host still running older code is explained", planText.includes("面板宿主仍在运行旧代码"), planText);
+server.planError = null;
+
 check("compatibility view never opens a blocking dialog", !["alert(", "confirm(", "prompt(", "window.alert(", "window.confirm(", "window.prompt("].some((needle) => code.includes(needle)), "alert/confirm/prompt are forbidden");
 
 // --- another tab ending the service is reported here too --------------------
