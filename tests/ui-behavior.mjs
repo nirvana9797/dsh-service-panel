@@ -1099,6 +1099,19 @@ await settle();
 hookIndex = viewHookBase;
 const failNote = textOf(viewElement.type(viewElement.props));
 check("an unreachable registry is explained instead of reported as no release", failNote.includes("读不到 npm 上的版本信息"), failNote);
+
+// A host that predates this endpoint answers "unknown service-control
+// endpoint". That is a stale process, not a plugin without a compatible
+// release, and reporting it as one sends the user hunting the wrong problem.
+server.resolveError = { code: "unknown-endpoint", message: "unknown service-control endpoint: plugin-version-resolve" };
+hookIndex = viewHookBase;
+const staleTree = viewElement.type(viewElement.props);
+const staleButton = findByText(staleTree, "回退");
+if (staleButton !== null) staleButton.props.onClick();
+await settle();
+hookIndex = viewHookBase;
+const staleNote = textOf(viewElement.type(viewElement.props));
+check("a stale host is explained instead of reported as no release", staleNote.includes("面板宿主仍在运行旧代码") && !staleNote.includes("没有找到兼容当前 DSH 的版本"), staleNote);
 server.resolveError = null;
 
 // A rejected target version must be explained in the panel's language instead
@@ -1169,7 +1182,7 @@ planText = textOf(renderPlanView());
 check("a host without a plugin manager is explained", planText.includes("这个宿主没有暴露插件管理器"), planText);
 server.planError = null;
 
-server.planError = { code: "not-found", message: "unknown service-control endpoint: plugin-version-plan" };
+server.planError = { code: "unknown-endpoint", message: "unknown service-control endpoint: plugin-version-plan" };
 findByText(renderPlanView(), "生成版本方案").props.onClick();
 await settle();
 planText = textOf(renderPlanView());

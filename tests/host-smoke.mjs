@@ -175,7 +175,7 @@ check("diagnostics offers a filename", diagBody.result && diagBody.result.filena
 const unknownRes = await call("POST", "nope");
 const unknown = JSON.parse(unknownRes.body).result;
 check("unknown endpoint fails", unknown.ok === false, unknown);
-check("unknown endpoint code", unknown.error.code === "not-found", unknown.error);
+check("unknown endpoint code", unknown.error.code === "unknown-endpoint", unknown.error);
 
 // --- method gate -------------------------------------------------------------
 const getRes = await call("GET", "status", undefined, undefined);

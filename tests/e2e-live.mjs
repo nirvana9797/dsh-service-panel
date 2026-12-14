@@ -131,7 +131,7 @@ check("check-update decides availability", typeof update.update.updateAvailable 
 
 // --- gates -------------------------------------------------------------------
 const unknown = (await (await rpc(cookie, "nope")).json()).result;
-check("unknown endpoint is not-found", unknown.error.code === "not-found", unknown.error);
+check("unknown endpoint is reported as such", unknown.error.code === "unknown-endpoint", unknown.error);
 
 const getRes = await fetch(origin + "/dsh-service-panel/status", { method: "GET", headers: { cookie } });
 check("GET is rejected", getRes.status === 405, getRes.status);
