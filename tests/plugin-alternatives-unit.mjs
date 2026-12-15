@@ -1,5 +1,5 @@
 /** Unit tests for the replacement-plugin suggestions. */
-import { pluginAlternatives } from "../lib/plugin-alternatives.js";
+import { pluginAlternatives, resetAlternativesSearchCache } from "../lib/plugin-alternatives.js";
 import { evaluateManifestCompatibility } from "../lib/plugin-compat.js";
 
 const failures = [];
@@ -10,6 +10,8 @@ function check(label, condition, detail) {
 const evaluator = (manifest, target) => evaluateManifestCompatibility(manifest, target);
 
 function harness(entries, extra = {}) {
+	// The search cache is module level, so every case starts from a clean one.
+	resetAlternativesSearchCache();
 	const ctx = {
 		pluginManager: {
 			listBundles: async () => entries.map((entry) => ({
@@ -355,6 +357,30 @@ function harness(entries, extra = {}) {
 	const r = await pluginAlternatives(ctx, { version: "0.2.3" }, options);
 	const item = r.ok && r.alternatives.plugins[0].suggestions[0];
 	check("a pinned undeclared release keeps both flags", item && item.version === "1.0.0" && item.pinned === true && item.undeclared === true, item);
+}
+
+// --- registry searches are cached -------------------------------------------
+// A second click for the same plugin must not spend another anonymous search
+// against the registry; an expired entry asks again.
+{
+	const entries = [{ name: "dsh-zeta", manifest: { name: "dsh-zeta", version: "1.0.0", keywords: ["zeta"], engines: { dsh: ">=0.3.0" } } }];
+	let calls = 0;
+	let clock = 0;
+	const { ctx, options } = harness(entries, {
+		fetch: async () => {
+			calls += 1;
+			return { ok: true, json: async () => ({ total: 0, objects: [] }) };
+		},
+		now: () => clock
+	});
+	const first = await pluginAlternatives(ctx, { version: "0.2.3" }, options);
+	check("the first search asks the registry", first.ok === true && calls === 1, calls);
+	clock += 60 * 1000;
+	const second = await pluginAlternatives(ctx, { version: "0.2.3" }, options);
+	check("a repeated search inside the window is cached", second.ok === true && calls === 1, calls);
+	clock += 5 * 60 * 1000;
+	await pluginAlternatives(ctx, { version: "0.2.3" }, options);
+	check("an expired search asks the registry again", calls === 2, calls);
 }
 
 if (failures.length > 0) {
