@@ -369,6 +369,7 @@ const petBroadcasts = [];
 let petMenuRouteOk = true;
 let statusActivity = null;
 let statusHistory = null;
+let selfUpdateError = null;
 const fetchStub = async function (url, init) {
 	// The pet's state and broadcast routes are plain HTTP, not RPC.
 	if (url === "/dsh-pet-7340/state") {
@@ -406,6 +407,24 @@ const fetchStub = async function (url, init) {
 				checkedAt: "2026-12-03T06:00:00.000Z"
 			}
 		};
+	} else if (body.method === "plugin-self-update") {
+		if (selfUpdateError !== null) {
+			result = { ok: false, error: { code: "install-failed", message: selfUpdateError, details: {} } };
+		} else {
+			result = {
+				ok: true,
+				action: {
+					name: "dsh-service-panel",
+					previous: "0.5.5",
+					installed: "0.6.0",
+					status: "ok",
+					restartRequired: true,
+					log: ""
+				}
+			};
+		}
+	} else if (body.method === "restart") {
+		result = { ok: true, action: "restart" };
 	} else if (body.method === "check-update") {
 		result = {
 			ok: true,
@@ -596,6 +615,39 @@ const checkedPill = byClass(settings, "dsc-ver-pill")[0];
 check("an available update takes over the pill", textOf(checkedPill) === "v0.5.5 → v0.6.0", textOf(checkedPill));
 check("an available update is flagged on the pill", checkedPill.props["data-state"] === "update", checkedPill.props["data-state"]);
 check("a newer plugin build is announced", textOf(settings).includes("插件有新版本 0.5.5 → 0.6.0"), textOf(settings));
+
+// The update pill confirms, installs the panel itself, then offers a restart.
+checkedPill.props.onClick();
+settings = render(Settings);
+const confirmPill = byClass(settings, "dsc-ver-pill")[0];
+check("a click on an available update asks for confirmation", textOf(confirmPill) === "确认更新到 v0.6.0", textOf(confirmPill));
+check("the confirmation explains the next click", textOf(settings).includes("再点一次版本胶囊确认安装 0.5.5 → 0.6.0"), textOf(settings));
+check("the confirmation can be cancelled", buttonWithText(settings, "取消") !== null, textOf(settings));
+
+selfUpdateError = "boom";
+confirmPill.props.onClick();
+await settle();
+settings = render(Settings);
+check("a failed self-update is reported", textOf(settings).includes("更新插件失败：boom"), textOf(settings));
+check("a failed self-update leaves the update pill ready to retry", byClass(settings, "dsc-ver-pill")[0].props["data-state"] === "update", byClass(settings, "dsc-ver-pill")[0].props["data-state"]);
+selfUpdateError = null;
+byClass(settings, "dsc-ver-pill")[0].props.onClick();
+await settle();
+settings = render(Settings);
+const installedPill = byClass(settings, "dsc-ver-pill")[0];
+check("the confirmed click asks the host to self-update", rpcCalls.some((item) => item.method === "plugin-self-update" && item.payload.confirm === true), JSON.stringify(rpcCalls.map((item) => item.method)));
+check("an installed update turns the pill into a restart", textOf(installedPill) === "重启更新 v0.6.0" && installedPill.props["data-state"] === "installed", textOf(installedPill) + " / " + installedPill.props["data-state"]);
+check("the installed version is announced with a restart hint", textOf(settings).includes("插件 0.6.0 已安装，重启 DSH 后生效"), textOf(settings));
+const restartButton = buttonWithText(settings, "立即重启");
+check("the installed note offers a restart button", restartButton !== null, textOf(settings));
+restartButton.props.onClick();
+await settle();
+settings = render(Settings);
+const restartingPill = byClass(settings, "dsc-ver-pill")[0];
+check("the restart button restarts the host", rpcCalls.some((item) => item.method === "restart" && item.payload.returnTo === null), JSON.stringify(rpcCalls.slice(-3)));
+check("the pill shows the restart in progress", textOf(restartingPill) === "重启中…" && restartingPill.props["data-busy"] === "true" && restartingPill.props.disabled === true, textOf(restartingPill) + " / " + restartingPill.props["data-busy"] + " / " + restartingPill.props.disabled);
+// Later sections assert which host calls have happened; start them from a clean log.
+rpcCalls.length = 0;
 
 const checkButton = byClass(byClass(settings, "dsc-set-info")[0], "dsc-btn-inline")[0];
 check("the build block offers an update check", checkButton !== undefined && textOf(checkButton) === "检查更新", checkButton && textOf(checkButton));

@@ -10,7 +10,8 @@ import {
 	planPluginVersions,
 	pluginUpgradePlan,
 	registryBase,
-	resolveVersionViaNpm
+	resolveVersionViaNpm,
+	updatePanelPlugin
 } from "../lib/plugin-upgrade.js";
 
 const failures = [];
@@ -372,6 +373,99 @@ try {
 	check("a second click cannot start a second installer", peak === 1 && together.filter((item) => item.ok === true).length === 1 && together.some((item) => item.ok === false && item.error.code === "busy"), together);
 } finally {
 	rmSync(root, { recursive: true, force: true });
+}
+
+
+// --- updating the panel itself ----------------------------------------------
+const selfRoot = mkdtempSync(join(tmpdir(), "dsc-self-update-"));
+const selfProfile = selfRoot;
+function writeSelf(version) {
+	mkdirSync(join(selfProfile, "node_modules", "dsh-service-panel"), { recursive: true });
+	writeFileSync(join(selfProfile, "node_modules", "dsh-service-panel", "package.json"), JSON.stringify({ name: "dsh-service-panel", version, engines: { dsh: ">=0.2.0-rc.1" } }));
+}
+function writeSelfProfile(spec) {
+	writeFileSync(join(selfProfile, "package.json"), JSON.stringify({ name: "web-profile", dependencies: { "dsh-service-panel": spec } }));
+}
+writeSelf("0.23.0");
+writeSelfProfile("0.23.0");
+const selfCtx = {
+	pluginManager: { listBundles: async () => [{ name: "dsh-service-panel", installed: true, version: "0.23.0", enabled: true }] },
+	profileContext: { dir: selfProfile }
+};
+function selfPackument(latest, range) {
+	const versions = {};
+	for (const version of ["0.23.0", "0.24.0", "0.25.0"]) versions[version] = { name: "dsh-service-panel", version, engines: { dsh: range || ">=0.2.0-rc.1" } };
+	return { name: "dsh-service-panel", "dist-tags": { latest }, versions };
+}
+const selfOptions = {
+	evaluator: evaluate,
+	hostVersion: "0.2.2-rc.5",
+	readManifest: (bundle) => ({ manifest: { name: "dsh-service-panel", version: bundle.version, engines: { dsh: ">=0.2.0-rc.1" } }, version: bundle.version }),
+	registry: "https://self.r.test",
+	fetch: async () => ({ status: 200, ok: true, json: async () => selfPackument("0.24.0") })
+};
+try {
+	const selfNoConfirm = await updatePanelPlugin(selfCtx, {}, selfOptions);
+	check("a self-update without confirmation is refused", selfNoConfirm.ok === false && selfNoConfirm.error.code === "confirmation-required", selfNoConfirm);
+
+	writeSelf("0.24.0");
+	const selfCurrent = await updatePanelPlugin(selfCtx, { confirm: true }, selfOptions);
+	check("an already current panel is not reinstalled", selfCurrent.ok === false && selfCurrent.error.code === "up-to-date", selfCurrent);
+	writeSelf("0.23.0");
+
+	const selfIncompatible = await updatePanelPlugin(selfCtx, { confirm: true }, Object.assign({}, selfOptions, {
+		fetch: async () => ({ status: 200, ok: true, json: async () => selfPackument("0.25.0", ">=0.3.0-0 <0.4.0") })
+	}));
+	check("a panel release that rejects the host is refused", selfIncompatible.ok === false && selfIncompatible.error.code === "incompatible", selfIncompatible);
+
+	const selfFailed = await updatePanelPlugin(selfCtx, { confirm: true }, Object.assign({}, selfOptions, {
+		runInstall: async () => ({ ok: false, exitCode: 1, output: "ERR_PNPM_FETCH_404" })
+	}));
+	check("a failed self-update reports the installer output", selfFailed.ok === false && selfFailed.error.code === "install-failed" && selfFailed.error.message.indexOf("ERR_PNPM") !== -1, selfFailed);
+
+	const selfUnverified = await updatePanelPlugin(selfCtx, { confirm: true }, Object.assign({}, selfOptions, {
+		runInstall: async () => ({ ok: true, exitCode: 0, output: "+ dsh-service-panel 0.24.0" })
+	}));
+	check("a self-update must verify the installed manifest", selfUnverified.ok === false && selfUnverified.error.code === "verify-failed", selfUnverified);
+
+	writeSelfProfile("github:someone/dsh-service-panel");
+	const selfFromGit = await updatePanelPlugin(selfCtx, { confirm: true }, selfOptions);
+	check("a git-installed panel is not rewritten", selfFromGit.ok === false && selfFromGit.error.code === "not-from-registry", selfFromGit);
+	writeSelfProfile("0.23.0");
+
+	let selfRequest = null;
+	const selfApplied = await updatePanelPlugin(selfCtx, { confirm: true }, Object.assign({}, selfOptions, {
+		runInstall: async (request) => {
+			selfRequest = request;
+			writeSelf("0.24.0");
+			return { ok: true, exitCode: 0, output: "+ dsh-service-panel 0.24.0" };
+		}
+	}));
+	check("the self-update installs the latest dist-tag into the profile", selfRequest !== null && selfRequest.cwd === selfProfile && selfRequest.package === "dsh-service-panel" && selfRequest.version === "0.24.0", selfRequest);
+	check("a verified self-update reports what landed", selfApplied.ok === true && selfApplied.action.previous === "0.23.0" && selfApplied.action.installed === "0.24.0" && selfApplied.action.restartRequired === true, selfApplied);
+	check("the self-update result is re-evaluated against the host", selfApplied.ok === true && selfApplied.action.status === "ok", selfApplied.action);
+
+	// Two clicks arriving together must not start two installers.
+	writeSelf("0.23.0");
+	let selfRunning = 0;
+	let selfPeak = 0;
+	const selfSlow = Object.assign({}, selfOptions, {
+		runInstall: async () => {
+			selfRunning += 1;
+			selfPeak = Math.max(selfPeak, selfRunning);
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			writeSelf("0.24.0");
+			selfRunning -= 1;
+			return { ok: true, exitCode: 0, output: "+ dsh-service-panel 0.24.0" };
+		}
+	});
+	const selfTogether = await Promise.all([
+		updatePanelPlugin(selfCtx, { confirm: true }, selfSlow),
+		updatePanelPlugin(selfCtx, { confirm: true }, selfSlow)
+	]);
+	check("a second self-update click cannot start a second installer", selfPeak === 1 && selfTogether.filter((item) => item.ok === true).length === 1 && selfTogether.some((item) => item.ok === false && item.error.code === "busy"), selfTogether);
+} finally {
+	rmSync(selfRoot, { recursive: true, force: true });
 }
 
 // The npm CLI is the fallback registry reader: a host whose own fetch cannot

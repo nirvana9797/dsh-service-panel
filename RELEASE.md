@@ -2,6 +2,14 @@
 
 包名 `dsh-service-panel`，仓库 https://github.com/nirvana9797/dsh-service-panel 。
 
+## 发布前检查
+
+1. `package.json` 的 `version` 升到新版本号（新功能升次版本号、修复升修订号），不能与 npm 上已发布的版本重复。
+2. `README.md` 与 `README.en.md` 同步：顶部简介、功能说明、设置页表格、测试套件表保持一致。
+3. 功能摘要有变化时，同步 `market-entry/nirvana9797__dsh-service-panel.yml`。
+4. 运行 `npm test`，全部套件通过。
+5. 提交后打与 `package.json` 一致的标签 `vX.Y.Z`，推送 main 和标签，再按下面步骤发布 npm 并创建 GitHub Release。
+
 ## 0. 先决条件（一次性）
 
 本机当前状态：`npm whoami` → 未登录；git 无 GitHub 凭据（HTTPS 无 credential helper，SSH 公钥未被 GitHub 接受）；
