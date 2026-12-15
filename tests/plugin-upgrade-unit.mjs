@@ -35,10 +35,18 @@ const LEGACY = ">=0.2.2-rc.3 <0.3.0";
 const LEGACY_STRICT = ">=0.2.2-rc.3 <0.3.0-0";
 
 // --- registry base -----------------------------------------------------------
-check("registry defaults to npmjs", registryBase() === "https://registry.npmjs.org");
-check("a trailing slash is stripped", registryBase({ registry: "https://r.test/" }) === "https://r.test");
-check("a non-http registry is ignored", registryBase({ registry: "javascript:alert(1)" }) === "https://registry.npmjs.org");
-check("a registry with shell syntax is ignored", registryBase({ registry: "https://r.test;calc" }) === "https://registry.npmjs.org");
+// `npm test` exports npm_config_registry from the caller's npmrc; clear it so
+// the fallback assertions exercise the built-in default.
+const savedRegistryEnv = process.env.npm_config_registry;
+delete process.env.npm_config_registry;
+try {
+	check("registry defaults to npmjs", registryBase() === "https://registry.npmjs.org");
+	check("a trailing slash is stripped", registryBase({ registry: "https://r.test/" }) === "https://r.test");
+	check("a non-http registry is ignored", registryBase({ registry: "javascript:alert(1)" }) === "https://registry.npmjs.org");
+	check("a registry with shell syntax is ignored", registryBase({ registry: "https://r.test;calc" }) === "https://registry.npmjs.org");
+} finally {
+	if (savedRegistryEnv !== undefined) process.env.npm_config_registry = savedRegistryEnv;
+}
 
 // --- version collection ------------------------------------------------------
 const collected = collectVersions({

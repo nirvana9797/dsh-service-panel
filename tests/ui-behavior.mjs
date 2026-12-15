@@ -133,6 +133,9 @@ const server = {
 	compat: { total: 0, checked: 0, skipped: 0, plugins: [] },
 	compatError: null,
 	compatReportError: null,
+	alternativesError: null,
+	alternativesGate: null,
+	alternatives: null,
 	planError: null,
 	applyError: null,
 	resolveError: null,
@@ -269,6 +272,39 @@ const fetchStub = async function (url, init) {
 				})
 			}
 			: { ok: false, error: server.compatReportError };
+	} else if (body.method === "plugin-alternatives") {
+		if (server.alternativesGate !== null) await server.alternativesGate;
+		result = server.alternativesError === null
+			? {
+				ok: true,
+				alternatives: server.alternatives || {
+					target: body.payload.version,
+					searched: 5,
+					profile: "web",
+					plugins: (body.payload.plugins || []).map((name) => ({
+						name: name,
+						version: "2.0.0",
+						requirements: { "engines.dsh": ">=0.3.0" },
+						searched: 5,
+						degraded: null,
+						query: "logs viewer",
+						suggestions: [{
+							name: "dsh-logs-next",
+							version: "1.4.0",
+							score: 8,
+							reasons: [{ kind: "keyword", values: ["logs"] }, { kind: "name", values: ["logs"] }],
+							installed: false,
+							compatible: true,
+							target: body.payload.version,
+							pinned: true,
+							undeclared: true,
+							description: "Replacement log viewer",
+							href: "https://www.npmjs.com/package/dsh-logs-next"
+						}]
+					}))
+				}
+			}
+			: { ok: false, error: server.alternativesError };
 	} else if (body.method === "plugin-version-plan") {
 		result = server.planError === null
 			? { ok: true, plan: Object.assign({}, server.plan, { target: body.payload && body.payload.version ? body.payload.version : server.plan.target }) }
@@ -451,6 +487,14 @@ function findByText(node, text) {
 	let found = null;
 	walk(node, (item) => {
 		if (found === null && item && item.props && item.type === "button" && textOf(item) === text) found = item;
+	});
+	return found;
+}
+
+function findAllByText(node, text) {
+	const found = [];
+	walk(node, (item) => {
+		if (item && item.props && item.type === "button" && textOf(item) === text) found.push(item);
 	});
 	return found;
 }
@@ -1152,6 +1196,47 @@ hookIndex = viewHookBase;
 const staleNote = textOf(viewElement.type(viewElement.props));
 check("a stale host is explained instead of reported as no release", staleNote.includes("面板宿主仍在运行旧代码") && !staleNote.includes("没有找到兼容当前 DSH 的版本"), staleNote);
 server.resolveError = null;
+
+// --- replacement suggestions -------------------------------------------------
+const altHookBase = viewHookBase;
+function renderAltView() {
+	hookIndex = altHookBase;
+	return viewElement.type(viewElement.props);
+}
+const altCallsBefore = rpcCalls.filter((call) => call.method === "plugin-alternatives").length;
+let altTree = renderAltView();
+const altButton = findByText(altTree, "找替代");
+check("an incompatible row offers replacement search", altButton !== null, textOf(altTree));
+let releaseAlternatives = null;
+server.alternativesGate = new Promise((resolve) => { releaseAlternatives = resolve; });
+altButton.props.onClick();
+altTree = renderAltView();
+check("a pending replacement search shows loading", textOf(altTree).includes("正在按关键词搜索相似的插件…"), textOf(altTree));
+check("a single row search leaves the batch button alone", findByText(altTree, "为 1 个不兼容插件找替代") !== null, textOf(altTree));
+releaseAlternatives();
+server.alternativesGate = null;
+await settle();
+altTree = renderAltView();
+const altText = textOf(altTree);
+const altCalls = rpcCalls.filter((call) => call.method === "plugin-alternatives");
+const altCall = altCalls[altCalls.length - 1];
+check("the row asks for alternatives for that plugin", altCalls.length === altCallsBefore + 1 && altCall.payload.version === "0.2.2-rc.5" && Array.isArray(altCall.payload.plugins) && altCall.payload.plugins[0] === "dsh-older", JSON.stringify(altCall && altCall.payload));
+check("suggestions render with reasons", altText.includes("替代建议（目标 0.2.2-rc.5）") && altText.includes("dsh-logs-next") && altText.includes("v1.4.0") && altText.includes("关键词 logs") && altText.includes("名称相近"), altText);
+check("pinned and undeclared chips both show", altText.includes("最新版不兼容，装 1.4.0") && altText.includes("未声明版本范围，按兼容处理"), altText);
+check("a suggestion offers the install command", findByText(altTree, "复制安装命令") !== null, altText);
+
+let releaseBatch = null;
+server.alternativesGate = new Promise((resolve) => { releaseBatch = resolve; });
+const batchCallsBefore = rpcCalls.filter((call) => call.method === "plugin-alternatives").length;
+findByText(renderAltView(), "为 1 个不兼容插件找替代").props.onClick();
+const busyTree = renderAltView();
+const busyButtons = findAllByText(busyTree, "搜索中…");
+check("the batch action disables itself and the rows while running", busyButtons.length === 2 && busyButtons.every((button) => button.props.disabled === true), textOf(busyTree));
+releaseBatch();
+server.alternativesGate = null;
+await settle();
+const afterBatchTree = renderAltView();
+check("the batch action searches and then returns to idle", rpcCalls.filter((call) => call.method === "plugin-alternatives").length === batchCallsBefore + 1 && findByText(afterBatchTree, "为 1 个不兼容插件找替代") !== null && findAllByText(afterBatchTree, "搜索中…").length === 0, textOf(afterBatchTree));
 
 // A rejected target version must be explained in the panel's language instead
 // of echoing the host's English diagnostic.
