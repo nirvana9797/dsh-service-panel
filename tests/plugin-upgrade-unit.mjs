@@ -288,7 +288,7 @@ function writeInstalled(version) {
 writeInstalled("0.35.1");
 const applyCtx = {
 	pluginManager: { listBundles: async () => [{ name: "bad", installed: true, version: "0.35.1", enabled: true }] },
-	profileContext: { dir: profileDir }
+	profileContext: { dir: profileDir, packageManager: { command: "C:/runtime/node.exe", args: ["C:/runtime/pnpm.cjs"], env: { PM_TEST: "1" } } }
 };
 const applyOptions = {
 	evaluator: evaluate,
@@ -336,6 +336,7 @@ try {
 	const applied = await applyPluginVersion(applyCtx, { name: "bad", version: "0.33.0", confirm: true }, Object.assign({}, applyOptions, {
 		runInstall: async (request) => {
 			check("the install targets the profile", request.cwd === profileDir && request.package === "bad" && request.version === "0.33.0", request);
+			check("the host package manager is forwarded", request.packageManager && request.packageManager.command === "C:/runtime/node.exe" && request.packageManager.args.join("|") === "C:/runtime/pnpm.cjs" && request.packageManager.env.PM_TEST === "1", request.packageManager);
 			writeInstalled("0.33.0");
 			return { ok: true, exitCode: 0, output: "+ bad 0.33.0" };
 		}
@@ -550,6 +551,20 @@ const listDown = await resolveVersionViaNpm("dsh-better-sidebar", "0.2.2-rc.5", 
 	npm: () => ({ ok: false, exitCode: 1, text: "" })
 }));
 check("an npm that cannot answer reports a registry error", listDown.ok === false && listDown.error.code === "registry-error", listDown);
+
+// A slow registry must not keep the panel waiting for every candidate: the walk
+// stops at its total budget and says so instead of running all twelve probes.
+let walkCalls = 0;
+let walkClock = 0;
+const walkBudget = await resolveVersionViaNpm("dsh-better-sidebar", "0.2.2-rc.5", offline({
+	now: () => { walkClock += 30000; return walkClock; },
+	npm: (args) => {
+		walkCalls += 1;
+		return npmRunner(["0.35.1", "0.34.1", "0.34.0", "0.33.0"], legacyManifests)(args);
+	}
+}));
+check("the npm walk stops at its total budget", walkBudget.ok === false && walkBudget.error.code === "registry-timeout", walkBudget);
+check("the budget stops the walk after one probe", walkCalls === 2, walkCalls);
 
 const shellName = await resolveVersionViaNpm("bad;calc", "0.2.2-rc.5", offline({ npm: npmRunner([], {}) }));
 check("the fallback refuses a shell-shaped name", shellName.ok === false && shellName.error.code === "invalid-name", shellName);

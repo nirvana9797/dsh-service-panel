@@ -366,7 +366,9 @@ const diagnosticsText = "dsh-service-panel diagnostics\nplugin: 0.5.5\nharness: 
 const rpcCalls = [];
 const petRegistrations = [];
 const petBroadcasts = [];
+const petClears = [];
 let petMenuRouteOk = true;
+let petBroadcastResult = { ok: true };
 let statusActivity = null;
 let statusHistory = null;
 let selfUpdateError = null;
@@ -375,9 +377,16 @@ const fetchStub = async function (url, init) {
 	if (url === "/dsh-pet-7340/state") {
 		return { ok: true, json: async () => ({ counter: 1, sections: {}, pets: { "pet-a": {}, "pet-b": {} } }) };
 	}
+	if (url === "/dsh-pet-7340/config") {
+		return { ok: true, json: async () => ({ main: { pets: [{ id: "pet-c", display: "web" }] } }) };
+	}
 	if (typeof url === "string" && url.indexOf("/dsh-pet-7340/broadcast") === 0) {
 		petBroadcasts.push({ url: url, body: JSON.parse(init.body) });
-		return { ok: true, json: async () => ({ ok: true }) };
+		return { ok: true, json: async () => petBroadcastResult };
+	}
+	if (typeof url === "string" && url.indexOf("/dsh-pet-7340/menu/item") === 0 && init && init.method === "DELETE") {
+		petClears.push(url);
+		return { ok: true, json: async () => ({ ok: true, removed: 4 }) };
 	}
 	const body = JSON.parse(init.body);
 	// The pet menu registration is a plain POST, not an RPC.
@@ -792,10 +801,13 @@ const petApi = {
 	menuEvents(owner) {
 		if (owner !== "dsh-service-panel") return { ok: false, events: {} };
 		const label = petClicks > 0 ? (petClickLabel === null ? "服务控制" : petClickLabel) : null;
-		const events = label === null ? {} : { [label]: "dsh-service-panel" };
+		const events = label === null ? {} : { [label]: "pet-a" };
 		petClicks = 0;
 		petClickLabel = null;
 		return { ok: true, events: events };
+	},
+	getState() {
+		return { pets: {} };
 	}
 };
 const petProps = { petCtx: { get: () => petApi } };
@@ -850,14 +862,14 @@ const actionRow = byClass(petOpenView, "dsc-row").find((r) => textOf(r).includes
 const actionValue = actionRow && byClass(actionRow, "dsc-value")[0];
 check("action rows carry no stringified tooltip", actionValue !== undefined && actionValue.props.title === undefined, actionValue && actionValue.props.title);
 
-// The pet client is on the page but the menu route fails: the user's choice
-// still wins. The settings page remains the way back.
+// The pet client is on the page but the menu route fails: hiding the corner
+// button then would leave no way into the panel, so the button must come back.
 petMenuRouteOk = false;
 hookStores.delete(Panel);
 renderComponent(Panel, petProps);
 await settle();
 const failedMenuView = renderComponent(Panel, petProps);
-check("pet-only hides the button when the pet is present but registration fails", failedMenuView === null, failedMenuView && failedMenuView.type);
+check("a failed pet menu registration brings the corner button back", failedMenuView !== null && byClass(failedMenuView, "dsc-icon").length === 1, failedMenuView && failedMenuView.type);
 petMenuRouteOk = true;
 hookStores.delete(Panel);
 renderComponent(Panel, petProps);
@@ -899,6 +911,7 @@ renderComponent(Panel, petProps);
 await settle();
 renderComponent(Panel, petProps);
 check("an empty selection registers nothing", petRegistrations.length === postsBeforeEmpty, petRegistrations.length - postsBeforeEmpty);
+check("an empty selection unregisters the pet menu", petClears.length > 0 && petClears[petClears.length - 1].includes("owner=dsh-service-panel"), JSON.stringify(petClears));
 
 // Restore the defaults so the quick-action checks below still have a menu.
 ["panel", "restart", "stop", "update"].forEach(function (name) {
@@ -954,7 +967,7 @@ await settle();
 await settle();
 check("a fresh restart result is spoken", petBroadcasts.length === 1, JSON.stringify(petBroadcasts));
 check("the bubble names the duration", petBroadcasts.length === 1 && petBroadcasts[0].body.text.includes("8.2"), JSON.stringify(petBroadcasts));
-check("the bubble targets a real pet", petBroadcasts.length === 1 && /pet=pet-[ab]$/.test(petBroadcasts[0].url), petBroadcasts[0] && petBroadcasts[0].url);
+check("the bubble targets a real pet", petBroadcasts.length === 1 && /pet=pet-[ab]&surface=any$/.test(petBroadcasts[0].url), petBroadcasts[0] && petBroadcasts[0].url);
 hookStores.delete(Panel);
 renderComponent(Panel, petProps);
 await settle();
@@ -976,6 +989,43 @@ await settle();
 renderComponent(Panel, petProps);
 await settle();
 check("an old result is not announced", petBroadcasts.length === 2, JSON.stringify(petBroadcasts));
+
+// A rejected broadcast must not record the result as spoken; the next fresh
+// result still retries and is only persisted when the host accepts it.
+const beforeRejected = petBroadcasts.length;
+const saidBefore = store.get("dsh-service-panel/pet-said");
+petBroadcastResult = { ok: false, reason: "sleeping" };
+statusHistory = { lastRestart: { id: "say-rejected", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 1000, trigger: "manual" }, failureStreak: 0, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+await settle();
+check("a rejected broadcast is attempted", petBroadcasts.length === beforeRejected + 1, JSON.stringify(petBroadcasts));
+check("a rejected broadcast is not marked spoken", store.get("dsh-service-panel/pet-said") === saidBefore, store.get("dsh-service-panel/pet-said"));
+// A sleeping pet refuses for now, not forever: the next status poll must try
+// again, and only an accepted bubble is recorded as spoken.
+petBroadcastResult = { ok: true };
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+check("a sleeping pet is retried on the next poll", petBroadcasts.length === beforeRejected + 2, JSON.stringify(petBroadcasts));
+check("the accepted bubble is recorded as spoken", store.get("dsh-service-panel/pet-said") === "say-rejected", store.get("dsh-service-panel/pet-said"));
+
+// Without a last-clicked pet and with an empty page snapshot, the bubble
+// falls back to the configured pet list.
+store.delete("dsh-service-panel/pet-last");
+const beforeConfig = petBroadcasts.length;
+statusHistory = { lastRestart: { id: "say-config", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 1200, trigger: "manual" }, failureStreak: 0, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+await settle();
+check("the bubble falls back to the configured pet list", petBroadcasts.length === beforeConfig + 1 && /pet=pet-c&surface=any$/.test(petBroadcasts[petBroadcasts.length - 1].url), petBroadcasts[petBroadcasts.length - 1] && petBroadcasts[petBroadcasts.length - 1].url);
 // A timer-armed restart is not a manual click: the last-restart line says so.
 statusHistory = { lastRestart: { id: "say-sched", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 3000, trigger: "schedule" }, failureStreak: 0, diagnosis: null, entries: [] };
 const schedPrefs = JSON.parse(store.get("dsh-service-panel/prefs"));
@@ -1011,7 +1061,8 @@ store.set("dsh-service-panel/prefs", JSON.stringify(fallbackPrefs));
 // border-box the horizontal padding would add 28px and overflow the pane.
 const cssTag = styleTags.find((tag) => tag.dataset && tag.dataset.plugin === "dsh-service-panel");
 check("the card css is border-box", cssTag !== undefined && cssTag.textContent.includes(".dsc-card{box-sizing:border-box;width:296px"), cssTag && cssTag.textContent.slice(0, 60));
-check("the embedded root stays in flow", cssTag !== undefined && cssTag.textContent.includes(".dsc-root-embedded{position:static"), cssTag && cssTag.textContent.slice(0, 60));
+check("the embedded root stays in flow", cssTag !== undefined && cssTag.textContent.includes(".dsc-root-embedded{position:static") && cssTag.textContent.includes("flex:1 1 auto;min-height:0;width:100%;overflow:hidden;display:flex;flex-direction:column"), cssTag && cssTag.textContent.slice(0, 60));
+check("the embedded card scrolls inside its pane", cssTag !== undefined && cssTag.textContent.includes(".dsc-card[data-embedded='true']{width:100%;max-width:none;max-height:none;flex:1 1 auto;min-height:0;overflow:auto"), cssTag && cssTag.textContent.slice(0, 60));
 
 // --- cross-tab preference sync ----------------------------------------------
 // Another tab writes the same localStorage key; the storage event (which never

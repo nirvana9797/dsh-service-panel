@@ -5,7 +5,7 @@
  * envelope, status code, or method gate fails here instead of in the browser.
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -128,11 +128,11 @@ function makeResponse() {
 	return res;
 }
 
-async function call(method, endpoint, payload, rawBody, headers) {
+async function call(method, endpoint, payload, rawBody, headers, peer) {
 	const body = rawBody !== undefined ? rawBody : JSON.stringify({ type: "client-request", rpcId: "r1", method: endpoint, payload: payload || {} });
 	const req = makeRequest(method, "/dsh-service-panel/" + endpoint, body, headers);
 	const res = makeResponse();
-	await handler(req, res);
+	await handler(req, res, peer);
 	return res;
 }
 
@@ -150,6 +150,12 @@ check("status reports the origin", status.origin === "http://127.0.0.1:18099", s
 check("status reports node", typeof status.node === "string" && status.node.length > 0, status.node);
 check("status reports uptime", typeof status.uptimeSec === "number" && status.uptimeSec >= 0, status.uptimeSec);
 check("status reports the log folder", typeof status.logsPath === "string" && status.logsPath.endsWith("logs"), status.logsPath);
+// This test process launches tests/host-smoke.mjs, not the CLI's bin.js, so the
+// package.json beside argv[1] is this plugin's own. A packaged runtime has the
+// same shape: reading that manifest would report the wrapper's version as the
+// harness version and break every update / compatibility comparison.
+const ownManifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+check("the harness version is never this plugin's own version", status.version !== ownManifest.version, status.version);
 check("status reports memory use", status.resources && typeof status.resources.rssBytes === "number" && status.resources.rssBytes > 0, status.resources);
 check("status reports cpu use", status.resources && typeof status.resources.cpuPercent === "number" && status.resources.cpuPercent >= 0, status.resources);
 check("status has no pending action yet", status.pending === null, status.pending);
@@ -414,6 +420,10 @@ const rebindingRes = await call("POST", "status", undefined, undefined, { host: 
 check("a foreign host is refused", rebindingRes.statusCode === 403, rebindingRes.statusCode);
 const loopbackRes = await call("POST", "status", undefined, undefined, { host: "127.0.0.1:18099", origin: "http://127.0.0.1:18099" });
 check("a loopback request is allowed", loopbackRes.statusCode === 200, loopbackRes.statusCode);
+// Host 0.3 authenticates the route before the handler and passes the admitted
+// peer; a non-loopback trusted host must be allowed then.
+const peerRes = await call("POST", "status", undefined, undefined, { host: "trusted.example:18099", origin: "https://trusted.example" }, { id: "peer-1" });
+check("an authenticated peer is allowed from a trusted host", peerRes.statusCode === 200, peerRes.statusCode);
 ctx.connection = savedConnection;
 
 // --- a broken connection service ---------------------------------------------
@@ -424,6 +434,45 @@ check("a throwing connection service still allows loopback", brokenRes.statusCod
 const brokenForeign = await call("POST", "status", undefined, undefined, { host: "evil.example:18099" });
 check("a throwing connection service refuses a foreign host", brokenForeign.statusCode === 403, brokenForeign.statusCode);
 ctx.connection = savedConnection;
+// --- the host RPC seam (dsh 0.3) ---------------------------------------------
+// With connection.rpc available the panel registers on the host's generic
+// channel instead of mounting its own web route: authentication and the
+// deployment's Host / Origin policy are enforced by the host, and no second
+// HTTP surface exists. Hosts without the seam keep the route tested above.
+let seamChannel = null;
+let seamHandler = null;
+let seamWebRoute = false;
+const seamCtx = {
+	logger: () => ({ info: () => {}, warn: () => {}, error: () => {} }),
+	webServer: {
+		getOrigin: () => "http://127.0.0.1:18099",
+		register() {
+			seamWebRoute = true;
+			return () => {};
+		}
+	},
+	connection: {
+		rpc: {
+			handle(channel, handler) {
+				seamChannel = channel;
+				seamHandler = handler;
+				return () => {};
+			}
+		},
+		requestRejection: () => undefined
+	},
+	effect(fn) {
+		fn();
+	}
+};
+apply(seamCtx, {});
+check("the panel mounts on the host RPC channel", seamChannel === "/dsh-service-panel" && typeof seamHandler === "function", seamChannel);
+check("the seam path mounts no second web route", seamWebRoute === false);
+const seamStatus = await seamHandler("status", {});
+check("the seam answers a status request", seamStatus && seamStatus.ok === true && seamStatus.status.pid === process.pid, seamStatus);
+const seamUnknown = await seamHandler("nope", {});
+check("an unknown endpoint still gets a shaped error", seamUnknown && seamUnknown.ok === false && seamUnknown.error.code === "unknown-endpoint", seamUnknown);
+
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);

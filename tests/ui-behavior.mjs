@@ -212,6 +212,8 @@ const server = {
 	pending: null,
 	// Set to a promise to hold a check-update response open in a test.
 	checkGate: null,
+	// A method the host answers with 404 (its RPC seam does not know it).
+	missingEndpoint: null,
 	safety: { enabled: true }
 };
 
@@ -244,6 +246,7 @@ const rpcCalls = [];
 const fetchStub = async function (url, init) {
 	const body = JSON.parse(init.body);
 	rpcCalls.push({ method: body.method, payload: body.payload });
+	if (server.missingEndpoint === body.method) return { ok: false, status: 404, json: async () => ({}) };
 	let result;
 	if (body.method === "check-update") {
 		if (server.checkGate !== null) await server.checkGate;
@@ -406,6 +409,15 @@ const fetchStub = async function (url, init) {
 		};
 	}
 	return { ok: true, json: async () => ({ type: "server-response", rpcId: body.rpcId, result }) };
+};
+
+// The panel sizes every request timeout to the host's own budget. Record the
+// requested value so a budget shorter than the host path fails here, before a
+// user ever sees a request the host would still have finished.
+const timeoutBudgets = [];
+AbortSignal.timeout = function (ms) {
+	timeoutBudgets.push(ms);
+	return new AbortController().signal;
 };
 
 new Function("window", "document", "crypto", "fetch", code)(windowStub, documentStub, { randomUUID: () => "test-uuid" }, fetchStub);
@@ -1313,6 +1325,15 @@ planText = textOf(renderPlanView());
 check("a host still running older code is explained", planText.includes("面板宿主仍在运行旧代码"), planText);
 server.planError = null;
 
+// The host RPC seam answers 404 for an endpoint it does not know; that must read
+// as "host running older code", not as a bare HTTP error.
+server.missingEndpoint = "plugin-version-plan";
+findByText(renderPlanView(), "生成版本方案").props.onClick();
+await settle();
+planText = textOf(renderPlanView());
+check("a 404 from the host seam reads as an older host", planText.includes("面板宿主仍在运行旧代码"), planText);
+server.missingEndpoint = null;
+
 check("compatibility view never opens a blocking dialog", !["alert(", "confirm(", "prompt(", "window.alert(", "window.confirm(", "window.prompt("].some((needle) => code.includes(needle)), "alert/confirm/prompt are forbidden");
 
 // --- the release notes viewer ------------------------------------------------
@@ -1382,8 +1403,8 @@ check("a peer closing still counts down", peerText.includes("本页也会失效�
 
 // --- button colour rules -----------------------------------------------------
 const css = styleTags.length === 1 ? styleTags[0].textContent : "";
-check("primary button paints with the accent hook", /\.dsc-btn-primary\{[^}]*background:var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
-check("the on toggle paints with the accent hook", /\.dsc-toggle\[data-on='true'\]\{[^}]*var\(--dsc-accent,var\(--dsw-accent-strong,#3b6ef0\)\)/.test(css), css.slice(0, 200));
+check("primary button paints with the accent hook", /\.dsc-btn-primary\{[^}]*background:var\(--dsc-accent,var\(--dsw-accent-strong,var\(--dsw-alias-brand-primary,#3b6ef0\)\)\)/.test(css), css.slice(0, 200));
+check("the on toggle paints with the accent hook", /\.dsc-toggle\[data-on='true'\]\{[^}]*var\(--dsc-accent,var\(--dsw-accent-strong,var\(--dsw-alias-brand-primary,#3b6ef0\)\)\)/.test(css), css.slice(0, 200));
 check("the incompatible status pill paints the error token", /\.dsc-chip\[data-state='incompatible'\]\{[^}]*--dsw-alias-state-error-primary/.test(css), css.slice(0, 200));
 check("no rule hardcodes the old blue gradient", !css.includes("#5b8def"), "the gradient literal is gone");
 check("danger button tints the theme error token instead of a fixed red fill", /\.dsc-btn-danger\{[^}]*background:color-mix\(in srgb,var\(--dsc-danger,var\(--dsw-alias-state-error-primary,#e5484d\)\) 11%,transparent\)/.test(css) && !css.includes("#fb8a7a"), css.slice(0, 200));
@@ -1428,6 +1449,60 @@ api.apply({
 	}
 });
 check("re-applying does not duplicate the style tag", styleTags.length === 1, String(styleTags.length));
+
+// --- the locale runtime may load after this plugin ---------------------------
+// The subscription goes through a dynamic inject, so it starts the moment the
+// service appears; the returned unsubscribe is handed back to cordis.
+let localeSubscribed = 0;
+let localeUnsubscribed = 0;
+const injected = [];
+api.apply({
+	slots: {
+		inject() {},
+		register() {
+			return () => {};
+		}
+	},
+	inject(names, callback) {
+		injected.push(names);
+		if (Array.isArray(names) && names.includes("locale")) {
+			const off = callback({ locale: { subscribe() { localeSubscribed += 1; return () => { localeUnsubscribed += 1; }; } } });
+			check("the locale subscription returns its disposer", typeof off === "function", typeof off);
+			if (typeof off === "function") off();
+		}
+		return () => {};
+	}
+});
+check("the locale subscription uses a dynamic inject", injected.some((names) => Array.isArray(names) && names.includes("locale")), injected);
+check("the locale subscription starts and is withdrawable", localeSubscribed === 1 && localeUnsubscribed === 1, localeSubscribed + "/" + localeUnsubscribed);
+
+// --- request budgets ---------------------------------------------------------
+// Every rpc arms exactly one timeout, in call order. The endpoints whose host
+// path is long (npm walks, the GitHub fallback) must not inherit the 20s local
+// default: aborting there reports a failure the host never had. The pet routes
+// go through the same fetch stub without an rpc method, so only rpc calls count.
+const rpcOnly = rpcCalls.filter((call) => typeof call.method === "string");
+const expectedBudgets = {
+	"harness-notes": 60000,
+	"plugin-alternatives": 150000,
+	"plugin-version-plan": 180000,
+	"plugin-version-resolve": 150000,
+	"plugin-version-apply": 210000,
+	"plugin-self-update": 210000,
+	"check-update": 100000,
+	"check-plugin-update": 100000
+};
+check("every rpc arms one timeout", timeoutBudgets.length === rpcOnly.length, timeoutBudgets.length + "/" + rpcOnly.length);
+let wrongBudget = null;
+for (let index = 0; index < rpcOnly.length; index += 1) {
+	const expected = expectedBudgets[rpcOnly[index].method];
+	if (expected !== undefined && timeoutBudgets[index] !== expected) {
+		wrongBudget = rpcOnly[index].method + " -> " + timeoutBudgets[index];
+		break;
+	}
+}
+check("long host paths get a timeout that covers them", wrongBudget === null, wrongBudget);
+check("local endpoints keep the short default", timeoutBudgets[rpcOnly.findIndex((call) => call.method === "status")] === 20000, JSON.stringify(timeoutBudgets.slice(0, 3)));
 
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
