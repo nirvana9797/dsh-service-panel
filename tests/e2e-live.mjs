@@ -134,8 +134,11 @@ const unknown = (await (await rpc(cookie, "nope")).json()).result;
 check("unknown endpoint is reported as such", unknown.error.code === "unknown-endpoint", unknown.error);
 
 const getRes = await fetch(origin + "/dsh-service-panel/status", { method: "GET", headers: { cookie } });
-check("GET is rejected", getRes.status === 405, getRes.status);
-check("GET advertises POST", getRes.headers.get("allow") === "POST", getRes.headers.get("allow"));
+// Host 0.3 mounts the channel through connection.rpc: a non-POST request is
+// answered 404 by the generic RPC transport. Hosts without the seam use the
+// plugin's own prefix route, which answers 405 + Allow.
+check("GET is rejected", getRes.status === 404 || getRes.status === 405, getRes.status);
+if (getRes.status === 405) check("GET advertises POST", getRes.headers.get("allow") === "POST", getRes.headers.get("allow"));
 
 const badRes = await rpc(cookie, "status", undefined, undefined);
 check("a normal request still works", (await badRes.json()).result.ok === true);

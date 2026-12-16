@@ -58,6 +58,8 @@ const junkNode = nodeCheck("nonsense", 20);
 check("an unreadable version only warns", junkNode.status === "warn" && junkNode.error === "unparsable", junkNode);
 check("a missing version only warns", nodeCheck(undefined, 20).status === "warn", nodeCheck(undefined, 20));
 check("the default minimum applies when none is given", nodeCheck("v19.0.0").status === "fail", nodeCheck("v19.0.0"));
+check("a host-0.3 floor of 24 fails node 22", nodeCheck("v22.14.0", 24).status === "fail", nodeCheck("v22.14.0", 24));
+check("node 24 passes the host-0.3 floor", nodeCheck("v24.22.3", 24).status === "pass", nodeCheck("v24.22.3", 24));
 
 // --- a file the next launch needs -------------------------------------------
 check("an existing file passes", fileCheck("helper", helper).status === "pass", fileCheck("helper", helper));

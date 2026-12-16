@@ -1092,6 +1092,7 @@ check("the storage listener is removed on cleanup", (windowListeners.get("storag
 // --- the better-sidebar tab --------------------------------------------------
 check("the sidebar tab is registered", sidebarDescriptor !== null && sidebarDescriptor.id === "dsh-service-panel:service", sidebarDescriptor && sidebarDescriptor.id);
 check("the sidebar tab is single-instance", sidebarDescriptor !== null && sidebarDescriptor.single === true, sidebarDescriptor && sidebarDescriptor.single);
+check("the sidebar tab sits near the front of the guide", sidebarDescriptor !== null && sidebarDescriptor.order === 12, sidebarDescriptor && sidebarDescriptor.order);
 check("the sidebar tab title follows the language", typeof sidebarDescriptor.title === "function" && sidebarDescriptor.title() === "服务控制", sidebarDescriptor && sidebarDescriptor.title);
 check("the sidebar tab describes itself", typeof sidebarDescriptor.description === "function" && sidebarDescriptor.description() === "重启 / 关闭服务，检查与安装更新", sidebarDescriptor && sidebarDescriptor.description);
 const sidebarIcon = sidebarDescriptor.icon(16);

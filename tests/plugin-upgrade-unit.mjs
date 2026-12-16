@@ -602,6 +602,40 @@ try {
 	rmSync(fallbackRoot, { recursive: true, force: true });
 }
 
+// --- host pluginManager transaction path -------------------------------------
+const mgrRoot = mkdtempSync(join(tmpdir(), "dsc-plugin-manager-"));
+try {
+	mkdirSync(join(mgrRoot, "node_modules", "mgr"), { recursive: true });
+	writeFileSync(join(mgrRoot, "package.json"), JSON.stringify({ name: "web-profile", dependencies: { mgr: "0.30.0" } }));
+	writeFileSync(join(mgrRoot, "node_modules", "mgr", "package.json"), JSON.stringify({ name: "mgr", version: "0.30.0", engines: { dsh: MODERN } }));
+	let updates = [];
+	const mgrCtx = {
+		pluginManager: {
+			listBundles: async () => [{ name: "mgr", installed: true, version: "0.30.0", enabled: true }],
+			updateBundle: async (name, version, opts) => {
+				updates.push({ name, version, opts });
+				writeFileSync(join(mgrRoot, "node_modules", "mgr", "package.json"), JSON.stringify({ name: "mgr", version: version, engines: { dsh: MODERN } }));
+				return { from: "0.30.0", to: version, step: "install", result: { changed: true, application: "restart-required", stage: "install", target: name } };
+			}
+		},
+		profileContext: { dir: mgrRoot }
+	};
+	let directRan = 0;
+	const mgrRes = await applyPluginVersion(mgrCtx, { name: "mgr", version: "0.31.0", confirm: true }, {
+		evaluator: evaluate,
+		hostVersion: "0.3.0-rc.2",
+		readManifest: () => ({ manifest: { name: "mgr", version: "0.30.0", engines: { dsh: MODERN } } }),
+		registry: "https://r.test",
+		fetch: async () => ({ status: 200, ok: true, json: async () => packument("mgr", [["0.30.0", MODERN], ["0.31.0", MODERN]]) }),
+		runInstall: async () => { directRan += 1; return { ok: true }; }
+	});
+	check("an upgrade goes through the host plugin manager", mgrRes.ok === true && updates.length === 1 && updates[0].name === "mgr" && updates[0].version === "0.31.0", mgrRes);
+	check("a host-manager install does not spawn the direct installer", directRan === 0, directRan);
+	check("a host-manager install is reported as installed", mgrRes.ok === true && mgrRes.action.installed === "0.31.0" && mgrRes.action.restartRequired === true, mgrRes.action);
+} finally {
+	rmSync(mgrRoot, { recursive: true, force: true });
+}
+
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);

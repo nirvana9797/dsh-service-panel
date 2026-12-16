@@ -6,7 +6,7 @@
  * a finished helper, an aborted helper with each stable code, a crashed helper,
  * a missing log, a failed update, and a stuck old process.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,7 +19,7 @@ process.env.XDG_STATE_HOME = root;
 process.env.HOME = root;
 process.env.USERPROFILE = root;
 
-const { HISTORY_MAX_PAGE, HISTORY_PAGE_SIZE, diagnose, patchEntry, pruneRestartFiles, queryHistory, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
+const { HISTORY_MAX_PAGE, HISTORY_PAGE_SIZE, diagnose, onHistoryWrite, patchEntry, pruneRestartFiles, queryHistory, readHistory, recordEntry, settleHistory, summarizeHistory, stateDir } =
 	await import("../lib/history.js");
 
 const failures = [];
@@ -447,6 +447,23 @@ recordEntry({ id: "open1", at: new Date().toISOString(), action: "restart", ok: 
 const stillOpen = queryHistory({ outcome: "pending" });
 check("a page shows a live restart as pending", stillOpen.entries.length === 1 && stillOpen.entries[0].id === "open1", stillOpen.entries);
 check("a page never settles its own entries", readHistory().entries[0].outcome === undefined, readHistory().entries[0]);
+
+// --- the settle read cache follows the log file ------------------------------
+reset();
+const logCachePath = writeLog("cache.log", ["helper started for pid 1 on port 18082"]);
+recordEntry({ id: "cache1", at: new Date().toISOString(), action: "restart", ok: true, log: logCachePath, helperPid: process.pid });
+let cacheSummary = bootSummary();
+check("a live helper leaves the cached read pending", cacheSummary.lastRestart.outcome === null, cacheSummary.lastRestart);
+writeFileSync(logCachePath, readFileSync(logCachePath, "utf8") + "[" + new Date().toISOString() + "] helper finished\n", "utf8");
+cacheSummary = bootSummary();
+check("the log cache notices appended bytes", cacheSummary.lastRestart.outcome === "relaunched", cacheSummary.lastRestart);
+
+// --- a history write reaches the invalidation listener ---------------------
+let historyWrites = 0;
+onHistoryWrite(function () { historyWrites += 1; });
+recordEntry({ id: "cache2", at: new Date().toISOString(), action: "stop", ok: true });
+check("a history write reaches the invalidation listener", historyWrites === 1, historyWrites);
+onHistoryWrite(null);
 
 rmSync(root, { recursive: true, force: true });
 
