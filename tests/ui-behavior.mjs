@@ -1416,6 +1416,7 @@ check("buttons keep a focus ring", css.includes(".dsc-btn:focus-visible"));
 check("disabled buttons are visibly dimmed", /\.dsc-btn:disabled\{[^}]*opacity:\.55/.test(css), css.slice(0, 200));
 check("the collapse control has a hover state", css.includes(".dsc-close:hover"));
 check("the panel card cannot grow past the viewport", /\.dsc-card\{[^}]*max-height:calc\(100vh - 72px\)/.test(css) && /\.dsc-card\{[^}]*overflow:auto/.test(css), "a tall list must scroll inside the card");
+check("the hover tooltip sizes to its text instead of the 34px icon column", /\.dsc-tip\{[^}]*width:max-content/.test(css) && /\.dsc-tip\{[^}]*max-width:280px/.test(css), "an absolute tooltip would otherwise wrap one character per line");
 check("the card header stays reachable while the card scrolls", /\.dsc-card > \.dsc-head\{[^}]*position:sticky/.test(css) && /\.dsc-card > \.dsc-head\{[^}]*top:0/.test(css), "the collapse control must never scroll away");
 check("the history list scrolls inside the card", /\.dsc-hist-list\{[^}]*max-height:min\(320px,45vh\)/.test(css) && /\.dsc-hist-list\{[^}]*overflow:auto/.test(css), "26 records must not stretch the panel");
 check("tool-row buttons never shrink or wrap", /\.dsc-log-tools\{[^}]*flex:none/.test(css) && /\.dsc-log-tools \.dsc-btn\{[^}]*flex:none/.test(css) && /\.dsc-log-tools \.dsc-btn\{[^}]*white-space:nowrap/.test(css), "复制 JSON / 重新检查 must stay on one line");
