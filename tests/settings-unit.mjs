@@ -1097,6 +1097,29 @@ const fallbackPrefs = JSON.parse(store.get("dsh-service-panel/prefs"));
 fallbackPrefs.petOnly = false;
 store.set("dsh-service-panel/prefs", JSON.stringify(fallbackPrefs));
 
+// A page whose boot manifest carries no dsh-pet row must not probe the pet
+// route at all: the host answers unknown POST routes with 405, which would log
+// a console error on every load. With the pet row present the probe still runs.
+const registrationsBeforeNoPet = petRegistrations.length;
+const clearsBeforeNoPet = petClears.length;
+globalThis.__DSH_BOOT__ = { entries: [{ id: "dsh-service-panel", url: "plugins/??dsh-service-panel/client.js&rev=1" }] };
+hookStores.delete(Panel);
+renderComponent(Panel, {});
+await settle();
+renderComponent(Panel, {});
+await settle();
+check("a page without dsh-pet skips the pet menu probe", petRegistrations.length === registrationsBeforeNoPet, petRegistrations.length - registrationsBeforeNoPet);
+check("a page without dsh-pet does not clear a pet menu", petClears.length === clearsBeforeNoPet, petClears.length - clearsBeforeNoPet);
+globalThis.__DSH_BOOT__ = { entries: [{ id: "dsh-pet", url: "plugins/??dsh-pet/client.js&rev=1" }] };
+hookStores.delete(Panel);
+renderComponent(Panel, {});
+await settle();
+renderComponent(Panel, {});
+await settle();
+check("a page with dsh-pet still probes the pet menu", petRegistrations.length > registrationsBeforeNoPet, petRegistrations.length - registrationsBeforeNoPet);
+delete globalThis.__DSH_BOOT__;
+hookStores.delete(Panel);
+
 // The embedded card fills its sidebar pane with width:100%; without
 // border-box the horizontal padding would add 28px and overflow the pane.
 const cssTag = styleTags.find((tag) => tag.dataset && tag.dataset.plugin === "dsh-service-panel");
