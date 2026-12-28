@@ -14,12 +14,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const {
+	HOST_NODE_RANGE,
 	MIN_FREE_BYTES,
 	MIN_NODE_MAJOR,
 	WARN_FREE_BYTES,
 	diskCheck,
 	fileCheck,
 	historyCheck,
+	hostNodeRequirement,
 	logsDirCheck,
 	majorOf,
 	nodeCheck,
@@ -60,6 +62,24 @@ check("a missing version only warns", nodeCheck(undefined, 20).status === "warn"
 check("the default minimum applies when none is given", nodeCheck("v19.0.0").status === "fail", nodeCheck("v19.0.0"));
 check("a host-0.3 floor of 24 fails node 22", nodeCheck("v22.14.0", 24).status === "fail", nodeCheck("v22.14.0", 24));
 check("node 24 passes the host-0.3 floor", nodeCheck("v24.22.3", 24).status === "pass", nodeCheck("v24.22.3", 24));
+
+// dsh 0.3 and 0.4 require ^24.22.3 || >=26.13.1; the self-check uses that
+// exact range so 24.0–24.22.2 and the unsupported 25.x line both fail.
+check("the host node range is pinned", HOST_NODE_RANGE === "^24.22.3 || >=26.13.1", HOST_NODE_RANGE);
+check("a dsh 0.4 host carries the node range", hostNodeRequirement("0.4.0-rc.1") === HOST_NODE_RANGE, hostNodeRequirement("0.4.0-rc.1"));
+check("a dsh 0.3 host carries the node range", hostNodeRequirement("0.3.0-rc.5") === HOST_NODE_RANGE, hostNodeRequirement("0.3.0-rc.5"));
+check("an older host keeps the legacy floor", hostNodeRequirement("0.2.2-rc.5") === null, hostNodeRequirement("0.2.2-rc.5"));
+check("an unreadable host version keeps the legacy floor", hostNodeRequirement("nonsense") === null && hostNodeRequirement(undefined) === null, hostNodeRequirement("nonsense"));
+const rangePass = nodeCheck("v24.22.3", HOST_NODE_RANGE);
+check("node 24.22.3 passes the host range", rangePass.status === "pass", rangePass);
+const rangeOld = nodeCheck("v24.22.2", HOST_NODE_RANGE);
+check("node 24.22.2 fails the host range", rangeOld.status === "fail" && rangeOld.error === "range" && rangeOld.minimum === HOST_NODE_RANGE, rangeOld);
+const rangeOdd = nodeCheck("v25.9.0", HOST_NODE_RANGE);
+check("node 25 fails the host range", rangeOdd.status === "fail" && rangeOdd.error === "range", rangeOdd);
+check("node 26.13.1 passes the host range", nodeCheck("v26.13.1", HOST_NODE_RANGE).status === "pass", nodeCheck("v26.13.1", HOST_NODE_RANGE));
+check("node 26.13.0 fails the host range", nodeCheck("v26.13.0", HOST_NODE_RANGE).status === "fail", nodeCheck("v26.13.0", HOST_NODE_RANGE));
+const rangeJunk = nodeCheck("nonsense", HOST_NODE_RANGE);
+check("an unparsable version only warns under a range", rangeJunk.status === "warn" && rangeJunk.error === "unparsable", rangeJunk);
 
 // --- a file the next launch needs -------------------------------------------
 check("an existing file passes", fileCheck("helper", helper).status === "pass", fileCheck("helper", helper));
@@ -157,6 +177,20 @@ check("a healthy report has no failures", full.summary.fail === 0, full.summary)
 check("the summary counts every check", full.summary.pass + full.summary.warn + full.summary.fail === full.checks.length, full.summary);
 check("the report is timestamped", Number.isFinite(Date.parse(full.checkedAt)), full.checkedAt);
 check("the probes leave no probe file behind", readdirSync(state).filter((name) => name.startsWith(".self-check-")).length === 0, readdirSync(state));
+
+const ranged = runSelfCheck({
+	stateDir: state,
+	logsDir: logs,
+	nodeVersion: "v24.0.0",
+	nodeBinary: process.execPath,
+	helperPath: helper,
+	port: 18082,
+	origin: "http://127.0.0.1:18082",
+	nodeRequirement: HOST_NODE_RANGE
+});
+const rangedNode = ranged.checks.find((entry) => entry.id === "node");
+check("the report applies the host node range", rangedNode.status === "fail" && rangedNode.error === "range" && rangedNode.minimum === HOST_NODE_RANGE, rangedNode);
+check("a failing node range makes the report not ok", ranged.ok === false && ranged.summary.fail >= 1, ranged.summary);
 
 const broken = runSelfCheck({
 	stateDir: blocked,
