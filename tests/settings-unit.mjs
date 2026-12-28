@@ -1014,6 +1014,46 @@ await settle();
 check("a sleeping pet is retried on the next poll", petBroadcasts.length === beforeRejected + 2, JSON.stringify(petBroadcasts));
 check("the accepted bubble is recorded as spoken", store.get("dsh-service-panel/pet-said") === "say-rejected", store.get("dsh-service-panel/pet-said"));
 
+// dsh-pet 0.4 answers a broadcast while the pet is locked with "lock-required"
+// (or "lock-lost" when a lock id was sent): both mean "not now" and retry.
+const beforeLocked = petBroadcasts.length;
+petBroadcastResult = { ok: false, reason: "lock-required" };
+statusHistory = { lastRestart: { id: "say-locked", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 1000, trigger: "manual" }, failureStreak: 0, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+await settle();
+check("a busy-pet broadcast is attempted", petBroadcasts.length === beforeLocked + 1, JSON.stringify(petBroadcasts));
+check("a busy-pet broadcast is not marked spoken", store.get("dsh-service-panel/pet-said") === "say-rejected", store.get("dsh-service-panel/pet-said"));
+petBroadcastResult = { ok: true };
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+check("a busy pet is retried on the next poll", petBroadcasts.length === beforeLocked + 2, JSON.stringify(petBroadcasts));
+check("the accepted busy-pet retry is recorded as spoken", store.get("dsh-service-panel/pet-said") === "say-locked", store.get("dsh-service-panel/pet-said"));
+
+const beforeLockLost = petBroadcasts.length;
+petBroadcastResult = { ok: false, reason: "lock-lost" };
+statusHistory = { lastRestart: { id: "say-locklost", at: new Date().toISOString(), action: "restart", outcome: "relaunched", durationMs: 1000, trigger: "manual" }, failureStreak: 0, diagnosis: null, entries: [] };
+hookStores.delete(Panel);
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+await settle();
+check("a stale-lock broadcast is attempted", petBroadcasts.length === beforeLockLost + 1, JSON.stringify(petBroadcasts));
+check("a stale-lock broadcast is not marked spoken", store.get("dsh-service-panel/pet-said") === "say-locked", store.get("dsh-service-panel/pet-said"));
+petBroadcastResult = { ok: true };
+renderComponent(Panel, petProps);
+await settle();
+renderComponent(Panel, petProps);
+await settle();
+check("a stale lock is retried on the next poll", petBroadcasts.length === beforeLockLost + 2, JSON.stringify(petBroadcasts));
+check("the accepted stale-lock retry is recorded as spoken", store.get("dsh-service-panel/pet-said") === "say-locklost", store.get("dsh-service-panel/pet-said"));
+
 // Without a last-clicked pet and with an empty page snapshot, the bubble
 // falls back to the configured pet list.
 store.delete("dsh-service-panel/pet-last");
