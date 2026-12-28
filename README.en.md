@@ -131,14 +131,14 @@ The panel turns two of them into buttons: "View log" under the diagnosis banner 
 
 | Probe | What it looks at |
 | --- | --- |
-| Node version / node binary | Whether `engines` is satisfied; whether `process.execPath` still exists |
+| Node version / node binary | Whether the host's `engines` is satisfied: dsh 0.3 and later check the exact Node range the host declares (`^24.22.3 || >=26.13.1`), older hosts keep the Node 20 floor; whether `process.execPath` still exists |
 | Restart helper | Whether `relaunch-helper.mjs` can be found |
 | State directory / host log directory | Whether it is writable (a probe file is really written and deleted), readable, and how many logs there are |
 | Listening port | Whether the port is still held by this process, plus the URL to open |
 | Restart history / update preferences | A missing file is normal; corrupt is reported as `corrupt` with a note that defaults were restored |
 | Disk space | How much is left, and whether an update fits |
 
-Failures come with a plain sentence (`below the required v20`, `not enough space for the update`), so there is no guessing from error codes. When the host is older than the panel it does not blank the page either: it says "Self-check failed: unknown method".
+Failures come with a plain sentence (`below the required v20`, `outside the required version range (^24.22.3 || >=26.13.1)`, `not enough space for the update`), so there is no guessing from error codes. When the host is older than the panel it does not blank the page either: it says "Self-check failed: unknown method".
 
 ### Plugin compatibility check
 
@@ -240,7 +240,7 @@ The host Settings gains a "Service control" page: a bar at the top with **Star �
 | **Restart page countdown** | Browser | Seconds this page is kept after a successful restart (1–30, default 5); the card then turns into "Service restarted" |
 | **Icon style** | Browser | Power / restart / stop built-in glyphs for the bottom-right button, or upload a PNG / WebP / JPEG image (128×128 recommended, up to 512 KB) as a custom icon, with preview and reset; the icon only, no text |
 | **Icon colour** | Browser | "Follow theme" uses the harness accent colour; "Follow plugin" borrows the primary colour of the theme plugin (Claude Style and the wallpaper engine are handled), and the row shows the **actual colour value** it got, or "not detected" |
-| **Desktop pet menu** | Browser | When dsh-pet is present, registers "Service control", "Restart service", "Stop service" and "Check for updates" in its right-click menu, **each of the four can be turned off in the settings** (all on by default; turning all off registers nothing and clears "Open from the pet menu only"); restart / stop open the panel for a second confirmation instead of running directly; the bottom-right button keeps its fixed position and is not pushed aside by the pet; dsh-pet must be installed and enabled |
+| **Desktop pet menu** | Browser | When dsh-pet is present, registers "Service control", "Restart service", "Stop service" and "Check for updates" in its right-click menu, **each of the four can be turned off in the settings** (all on by default; turning all off registers nothing and clears "Open from the pet menu only"); restart / stop open the panel for a second confirmation instead of running directly; the bottom-right button keeps its fixed position and is not pushed aside by the pet; dsh-pet must be installed and enabled, and a profile without it never probes the pet route |
 | **Open from the pet menu only** | Browser | Hides the bottom-right button and opens the panel from the pet's right-click menu instead; it hides **only after the menu is really registered**, so a failed registration (for example a full owner registry) or a pet that disappears at runtime brings the button back instead of locking the user out. Turning the master menu off suspends the choice rather than clearing it — turning it back on restores it |
 | **Log directory** | Host | Shows where the host writes logs (`logs` under `DSH_HOME`, default `~/.dsh/logs`) and opens it in the system file manager; the path comes from the host, never built by the browser. On Windows a window opened by a background process hides behind the browser, so the host brings it **to the foreground** (see the "open directory" row below) |
 | **Copy diagnostics / Run self-check** | Browser | The first assembles version, runtime state, resource usage, scheduled restarts, rollback and preferences into text on the clipboard, plus a set of **actionable suggestions** (which log to read / open the log directory / roll back / clear the pin); it **excludes the launch command line and environment variables**, so it can go straight into an issue. The second opens the self-check report on the right of the same row |
@@ -270,7 +270,7 @@ With dsh-pet installed and the "Desktop pet menu" preference on, the pet's right
 
 While a restart countdown is running or another action is in flight, a quick action only opens the panel and never interrupts the current flow.
 
-**Result bubble**: after a restart completes (or fails) the pet says "Restart done in 8.2s" / "Restart failed — open the panel to check" (`POST /dsh-pet-7340/broadcast?pet=…&surface=any`). It prefers the pet whose menu you clicked last, then the page snapshot or the configured pets from `/config`; each result is recorded as spoken only after the host accepts it (localStorage dedupes across tabs) and stale results are never announced. Turning off "Desktop pet menu" (or turning all four items off) unregisters the menu and turns the bubble off with it.
+**Result bubble**: after a restart completes (or fails) the pet says "Restart done in 8.2s" / "Restart failed — open the panel to check" (`POST /dsh-pet-7340/broadcast?pet=…&surface=any`). It prefers the pet whose menu you clicked last, then the page snapshot or the configured pets from `/config`; each result is recorded as spoken only after the host accepts it (localStorage dedupes across tabs) and stale results are never announced; when the pet is asleep or busy (dsh-pet answers `sleeping` / `lock-required` / `lock-lost`) the result is not recorded as spoken and is retried on the next status poll. Turning off "Desktop pet menu" (or turning all four items off) unregisters the menu and turns the bubble off with it.
 
 If all four items are off the pet menu is **not registered** (and any existing host registration is removed), "Open from the pet menu only" is cleared automatically, the bottom-right button stays, and the settings page says why.
 
@@ -281,7 +281,7 @@ Turning the "Desktop pet menu" master switch off **suspends and unregisters** th
 With **dsh-better-sidebar** installed, the panel also registers itself as a "Service control" sidebar tab (`dsh-service-panel:service`):
 
 - It is the **same card** the corner button opens: status, restart / stop, update check, logs, history and self-check all work, always expanded
-- Works in the dsh-better-sidebar 0.35.x right sidebar and bottom workbench: it is listed under the right sidebar's "More" menu and the bottom workbench start page, and in a short bottom pane the card fits the pane and scrolls internally so the action buttons stay reachable
+- Works in the dsh-better-sidebar 0.35–0.37 (including dsh 0.4) right sidebar and bottom workbench: it is listed on the right sidebar start page and the bottom workbench start page, and in a short bottom pane the card fits the pane and scrolls internally so the action buttons stay reachable
 - Optional dependency: without the sidebar plugin everything stays as it was (corner button only); the tab is disposed when the sidebar goes away
 - While the tab is not the active one it **pauses polling** and refreshes once when you switch back
 - To hide it, disable the tab in the sidebar's own settings — no configuration of this plugin is needed
