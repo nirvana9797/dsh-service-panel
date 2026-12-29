@@ -97,7 +97,14 @@ const dstProbe = spawnSync(process.execPath, ["--input-type=module", "-e", `
 import { nextOccurrence } from ${JSON.stringify(scheduleModuleUrl)};
 const daily = nextOccurrence({ mode: "daily", at: "02:30" }, new Date(2026, 2, 28, 12, 0, 0, 0));
 const weekly = nextOccurrence({ mode: "weekly", at: "02:30", weekday: 0 }, new Date(2026, 2, 23, 12, 0, 0, 0));
+// Re-arming on the transition day must start each future date at 02:30.
+// Setting today's time first would normalize it to 03:30 and skip a valid day.
+const afterGap = new Date(2026, 2, 29, 12);
+const tomorrow = nextOccurrence({ mode: "daily", at: "02:30" }, afterGap);
+const monday = nextOccurrence({ mode: "weekly", at: "02:30", weekday: 1 }, afterGap);
 console.log(JSON.stringify({
+  tomorrow: [tomorrow.getDate(), tomorrow.getHours(), tomorrow.getMinutes()],
+  monday: [monday.getDate(), monday.getHours(), monday.getMinutes()],
   daily: [daily.getFullYear(), daily.getMonth() + 1, daily.getDate(), daily.getHours(), daily.getMinutes()],
   weekly: [weekly.getFullYear(), weekly.getMonth() + 1, weekly.getDate(), weekly.getHours(), weekly.getMinutes()]
 }));
@@ -106,6 +113,8 @@ let dst = null;
 try { dst = JSON.parse((dstProbe.stdout || "").trim()); } catch { /* reported below */ }
 check("a spring-forward gap skips the daily slot", dst !== null && JSON.stringify(dst.daily) === JSON.stringify([2026, 3, 30, 2, 30]), { status: dstProbe.status, stderr: dstProbe.stderr, dst });
 check("a spring-forward gap skips the weekly slot", dst !== null && JSON.stringify(dst.weekly) === JSON.stringify([2026, 4, 5, 2, 30]), { status: dstProbe.status, stderr: dstProbe.stderr, dst });
+check("a daily plan set after the gap keeps tomorrow", dst?.tomorrow.join() === "30,2,30", dst);
+check("a weekly plan set after the gap keeps Monday", dst?.monday.join() === "30,2,30", dst);
 
 check("a bad spec has no next occurrence", nextOccurrence({ mode: "daily", at: "nope" }, mondayNoon) === null, nextOccurrence({ mode: "daily", at: "nope" }, mondayNoon));
 check("an invalid clock falls back to now", nextOccurrence({ mode: "daily", at: "03:00" }, "not a date") instanceof Date, "fallback");

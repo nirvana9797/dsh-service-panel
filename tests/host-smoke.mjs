@@ -473,6 +473,79 @@ check("the seam answers a status request", seamStatus && seamStatus.ok === true 
 const seamUnknown = await seamHandler("nope", {});
 check("an unknown endpoint still gets a shaped error", seamUnknown && seamUnknown.ok === false && seamUnknown.error.code === "unknown-endpoint", seamUnknown);
 
+// Drive both timers through the real RPC handler with a fixed local clock.
+// Active work keeps the real restart helper out of this test.
+const realDate = Date;
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+const timers = new Set();
+let now = new realDate(2026, 0, 5, 12, 0).getTime();
+seamCtx.agents = { list: () => [{ status: "running", id: "busy" }] };
+try {
+	globalThis.Date = class extends realDate {
+		constructor(...args) { super(...(args.length ? args : [now])); }
+		static now() { return now; }
+	};
+	globalThis.setTimeout = (fire, delay) => {
+		const timer = { fire, at: now + delay, unref() {} };
+		timers.add(timer);
+		return timer;
+	};
+	globalThis.clearTimeout = (timer) => timers.delete(timer);
+	const status = async () => (await seamHandler("status", {})).status;
+	const minute = 60000;
+	const plan = await seamHandler("set-schedule", { schedule: { mode: "daily", at: "12:05" } });
+	const once = await seamHandler("schedule-restart", { delayMs: 12 * minute });
+	const first = (await status()).nextRestart;
+	check("the earlier recurring occurrence wins", first?.recurring === true && first.dueAt === plan.nextAt, first);
+	const original = [...timers].find((timer) => timer.at === now + 5 * minute);
+	const shifted = await seamHandler("postpone-restart", { expected: first });
+	check("only the earlier occurrence moves", Date.parse(shifted.nextAt) === now + 15 * minute, shifted);
+	check("the original timer is disarmed", !timers.has(original) && timers.size === 2);
+	await original.fire();
+	const after = await status();
+	check("an obsolete callback does nothing", after.lastScheduledRestart === null && after.recurring.nextAt === shifted.nextAt, after.lastScheduledRestart);
+	const second = after.nextRestart;
+	check("the one-shot now comes first", second?.recurring === false && second.dueAt === once.dueAt, second);
+	const stalePush = await seamHandler("postpone-restart", { expected: first });
+	check("a stale warning cannot move the other timer", stalePush.error?.code === "schedule-changed", stalePush);
+	const moved = await seamHandler("postpone-restart", { expected: second, delayMs: minute });
+	check("the one-shot moves from its original deadline", Date.parse(moved.dueAt) === now + 13 * minute, moved);
+	const staleCancel = await seamHandler("cancel-schedule", { expectedDueAt: once.dueAt });
+	check("an old cancel cannot drop a new deadline", staleCancel.error?.code === "schedule-changed", staleCancel);
+
+	for (const dueAt of [moved.dueAt, shifted.nextAt]) {
+		now = Date.parse(dueAt);
+		const timer = [...timers].find((item) => item.at === now);
+		timers.delete(timer);
+		await timer.fire();
+		const live = await status();
+		check("live work cancels this occurrence", live.lastScheduledRestart?.reason === "active-work" && live.pending === null, live.lastScheduledRestart);
+		const entry = live.history.lastRestart;
+		check("the cancellation records its own deadline", entry?.trigger === "schedule" && entry.dueAt === dueAt && entry.outcome === "cancelled", entry);
+	}
+	const tomorrow = await status();
+	check("the recurring plan returns to its original time", tomorrow.recurring.nextAt === new Date(2026, 0, 6, 12, 5).toISOString(), tomorrow.recurring);
+	await seamHandler("set-schedule", { schedule: null });
+	check("clearing the plan leaves no timer", timers.size === 0 && (await status()).nextRestart === null, timers.size);
+
+	for (const delayMs of [false, true, [], [100], "   ", null, 0.1]) {
+		for (const method of ["stop", "schedule-restart", "postpone-restart"]) {
+			const result = await seamHandler(method, { delayMs });
+			check(method + " refuses an invalid delay", result.error?.code === "invalid-delay", { delayMs, result });
+		}
+	}
+	const deferred = await seamHandler("stop", { delayMs: "30000" });
+	check("a numeric string still schedules a stop", deferred.scheduled === true && timers.size === 1, deferred);
+	const wrongCancel = await seamHandler("cancel-schedule", { expectedDueAt: once.dueAt });
+	check("an old restart button cannot cancel a stop", wrongCancel.error?.code === "schedule-changed" && (await status()).scheduledStop !== null, wrongCancel);
+	await seamHandler("cancel-stop", {});
+} finally {
+	globalThis.Date = realDate;
+	globalThis.setTimeout = realSetTimeout;
+	globalThis.clearTimeout = realClearTimeout;
+}
+
 if (failures.length > 0) {
 	console.error("FAIL\n" + failures.map((line) => " - " + line).join("\n"));
 	process.exit(1);

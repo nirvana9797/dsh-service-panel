@@ -47,6 +47,8 @@ The confirmation step for stopping has two gentler options besides "Confirm stop
 - A delayed stop that comes due while work is still running (without `force`) is **cancelled too**, and the panel states why instead of silently skipping it
 - While scheduled, the panel shows "Scheduled stop" and the due time; idle mode shows "The service will stop when all jobs finish"; both can be cancelled with "Cancel scheduled stop" (`cancel-stop`)
 
+For `stop`, omit `delayMs` or pass `0` to request no delay. Blank strings, booleans, arrays, `null` and positive values below one millisecond return `invalid-delay` to prevent an accidental immediate stop.
+
 ### Scheduled restart
 
 Restarts can be pushed back by tens of minutes, or fixed to a daily / weekly time.
@@ -54,7 +56,7 @@ Restarts can be pushed back by tens of minutes, or fixed to a daily / weekly tim
 **Delayed restart** (for "let me finish committing this first"):
 
 - Four quick options: 5 / 15 / 30 minutes or 1 hour later; a custom 1–60-minute delay can also be entered, and selecting acknowledges immediately and the panel row shows the due time (`schedule-restart`)
-- Once scheduled, the restart and stop buttons give way to a single "Cancel scheduled restart" (`cancel-schedule`); only one schedule is allowed at a time, and scheduling again returns `already-scheduled`
+- "Cancel scheduled restart" (`cancel-schedule`) becomes available immediately. You can schedule one delayed restart at a time. A second request returns `already-scheduled`
 - These schedules live only in the current process memory: stopping the service, a manual restart or unloading the plugin clears any pending schedule
 
 **Daily / weekly restart** (for "restart at 3am every day"):
@@ -63,10 +65,13 @@ Restarts can be pushed back by tens of minutes, or fixed to a daily / weekly tim
 - The plan is stored in `schedule.json` in the state directory and **survives service restarts, app restarts and machine restarts**: the host reads it back at startup and schedules it again (`get-schedule` shows the current plan and the next fire time at any time)
 - The panel gains a row "Daily or weekly restart · next x"; the settings page can "Clear plan" at any time
 - When it fires, **the next occurrence is scheduled first**, so even if this one is blocked by the safety gate the plan is not lost
+- Plans use the host's local time. If a daylight saving transition skips the requested time, only that occurrence is skipped. The next one keeps the original time
 
 Both kinds run exactly the same path as a manual restart: same safety gate, same helper, same history, same "return to the same page", with the due time (`dueAt`) recorded in the history. If sessions or jobs are still running at that moment, **this occurrence is cancelled** and the reason is written on the panel ("Scheduled restart cancelled: jobs were still running when it was due"); it never bypasses the safety gate. To force a restart at the due time, schedule it with `force: true`.
 
-**Restart warning**: in the last 60 seconds before the due time the panel grows a banner — "Auto-restart in Ns", counting down every second — with **Postpone 10 min** (`postpone-restart`; for a recurring plan only this occurrence moves, the plan itself stays) and, for one-shot schedules, Cancel. The collapsed tooltip switches to "Restarting in Ns" as well, so the warning reaches you without opening the panel.
+The **restart warning** counts down the last 60 seconds in both the panel and the collapsed tooltip. A one-time restart and a recurring plan can coexist. The countdown and **Postpone 10 min** (`postpone-restart`) both target the earliest occurrence, with the one-time restart taking priority in a tie. Postponing a recurring restart moves only that occurrence. Cancel applies only to the one-time restart.
+
+If another tab has already changed the restart you try to postpone or cancel, the panel explains the change and refreshes the schedule. The newer schedule stays in place.
 
 ### Restart history and failure diagnosis
 

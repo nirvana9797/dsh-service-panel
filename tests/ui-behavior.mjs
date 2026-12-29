@@ -207,6 +207,8 @@ const server = {
 	scheduledStop: null,
 	scheduledRestart: null,
 	recurring: null,
+	nextRestart: undefined, // Older hosts omit the selected occurrence.
+	statusGate: null,
 	lastScheduledRestart: null,
 	lastStop: null,
 	pending: null,
@@ -335,6 +337,10 @@ const fetchStub = async function (url, init) {
 			mode: body.payload.waitForIdle ? "idle" : "delay",
 			message: "scheduled"
 		};
+		server.scheduledStop = { dueAt: result.waitForIdle ? null : result.dueAt, mode: result.mode, waitForIdle: result.waitForIdle };
+	} else if (body.method === "cancel-stop") {
+		server.scheduledStop = null;
+		result = { ok: true, action: "cancel-stop" };
 	} else if (body.method === "schedule-restart") {
 		result = {
 			ok: true,
@@ -344,13 +350,16 @@ const fetchStub = async function (url, init) {
 			pid: 4242,
 			message: "scheduled"
 		};
+		server.scheduledRestart = { dueAt: result.dueAt, force: false, trigger: "schedule" };
 	} else if (body.method === "cancel-schedule") {
 		server.scheduledRestart = null;
 		server.lastScheduledRestart = { outcome: "cancelled", reason: "user", at: new Date().toISOString(), dueAt: "2026-12-03T11:30:00.000Z" };
 		result = { ok: true, action: "cancel-schedule", cancelled: true, message: "cancelled" };
 	} else if (body.method === "postpone-restart") {
 		const delayMs = body.payload && typeof body.payload.delayMs === "number" ? body.payload.delayMs : 600000;
-		if (server.scheduledRestart !== null) {
+		if (server.nextRestart && body.payload.expected?.dueAt !== server.nextRestart.dueAt) {
+			result = { ok: false, error: { code: "schedule-changed", message: "the scheduled restart has changed" } };
+		} else if (server.scheduledRestart !== null) {
 			server.scheduledRestart = Object.assign({}, server.scheduledRestart, { dueAt: new Date(Date.parse(server.scheduledRestart.dueAt) + delayMs).toISOString() });
 			result = { ok: true, action: "postpone-restart", dueAt: server.scheduledRestart.dueAt };
 		} else if (server.recurring !== null && server.recurring.armed) {
@@ -402,12 +411,14 @@ const fetchStub = async function (url, init) {
 				scheduledStop: server.scheduledStop,
 				scheduledRestart: server.scheduledRestart,
 				recurring: server.recurring,
+				nextRestart: server.nextRestart,
 				lastScheduledRestart: server.lastScheduledRestart,
 				lastStop: server.lastStop,
 				safety: server.safety
 			}
 		};
 	}
+	if (body.method === "status" && server.statusGate) await server.statusGate;
 	return { ok: true, json: async () => ({ type: "server-response", rpcId: body.rpcId, result }) };
 };
 
@@ -534,6 +545,26 @@ render();
 // --- uptime formatting -------------------------------------------------------
 const uptimeText = textOf(render());
 check("uptime renders hours and minutes", uptimeText.includes("1 小时 2 分"), uptimeText);
+
+// A slow status response can outlast multiple intervals. Keep it eligible to
+// update the panel instead of continuously replacing it with a newer request.
+{
+	let release;
+	server.statusGate = new Promise((resolve) => { release = resolve; });
+	server.uptimeSec = 47;
+	const before = rpcCalls.length;
+	render();
+	for (let i = 0; i < 3; i += 1) {
+		for (const poll of intervals.values()) poll();
+	}
+	const requests = rpcCalls.slice(before).filter((call) => call.method === "status");
+	check("slow polls never pile up", requests.length === 1, requests.length);
+	release();
+	server.statusGate = null;
+	await settle();
+	check("the first slow response is displayed", textOf(render()).includes("47 秒"));
+	server.uptimeSec = 3725;
+}
 
 // --- a slow automatic update check must not dismiss a confirmation --------
 let releaseCheck = null;
@@ -665,6 +696,8 @@ const waitIdle = findByText(card, "等空闲后关闭");
 waitIdle.props.onClick();
 await settle();
 check("waiting for idle asks the host", rpcCalls.some((call) => call.method === "stop" && call.payload && call.payload.waitForIdle === true), JSON.stringify(rpcCalls.filter((c) => c.method === "stop")));
+check("the idle stop can be cancelled immediately", findByText(render(), "取消定时关闭") !== null);
+server.scheduledStop = null;
 const stopCalls = rpcCalls.filter((call) => call.method === "stop").length;
 
 // --- the collapsed tip warns that restart is protected ----------------------
@@ -694,10 +727,10 @@ await settle();
 check("the delayed stop asks the host for a delay", rpcCalls.some((call) => call.method === "stop" && call.payload && call.payload.delayMs === 30000), JSON.stringify(rpcCalls.filter((c) => c.method === "stop")));
 
 // --- a pending stop can be cancelled ---------------------------------------
-server.scheduledStop = { dueAt: "2026-12-03T10:55:00.000Z", mode: "delay", waitForIdle: false, force: false, trigger: "manual" };
+card = render();
+check("a scheduled stop is shown immediately", findByText(card, "取消定时关闭") !== null, textOf(card));
 await refresh();
 card = render();
-check("a scheduled stop is shown as a row", textOf(card).includes("定时关闭"), textOf(card));
 {
 	const escape = listeners.get("keydown");
 	if (typeof escape === "function") escape({ key: "Escape" });
@@ -757,10 +790,20 @@ check("the delays are labelled", textOf(card).includes("30 分钟后") && textOf
 const customInput = findByClass(card, "dsc-num");
 check("scheduling accepts a custom delay", customInput !== null, textOf(card));
 customInput.props.onChange({ target: { value: "45" } });
-findByText(render(), "确定").props.onClick();
+// Hold an older poll until the action's immediate refresh has finished.
+let releaseOldStatus;
+server.statusGate = new Promise((resolve) => { releaseOldStatus = resolve; });
+const customApply = findByText(render(), "确定");
+server.statusGate = null;
+customApply.props.onClick();
+await settle();
+releaseOldStatus();
 await settle();
 const customCall = rpcCalls.filter((call) => call.method === "schedule-restart").pop();
 check("a custom delay is sent in milliseconds", customCall !== undefined && customCall.payload.delayMs === 2700000, customCall && customCall.payload);
+check("a late poll cannot hide the new cancel button", findByText(render(), "取消定时重启") !== null);
+server.scheduledRestart = null;
+await refresh();
 findByText(render(), "定时重启").props.onClick();
 card = render();
 findByText(card, "30 分钟后").props.onClick();
@@ -769,8 +812,6 @@ const scheduleCall = rpcCalls.filter((call) => call.method === "schedule-restart
 check("the delay is sent in milliseconds", scheduleCall !== undefined && scheduleCall.payload.delayMs === 1800000, scheduleCall && scheduleCall.payload);
 check("the schedule is confirmed with its time", textOf(render()).includes("已安排"), textOf(render()));
 
-server.scheduledRestart = { dueAt: "2026-12-03T11:30:00.000Z", force: false, trigger: "manual" };
-await refresh();
 card = render();
 check("a scheduled restart is shown as a row", textOf(card).includes("定时重启"), textOf(card));
 {
@@ -788,6 +829,7 @@ check("a scheduled restart can be cancelled", cancelLater !== null, textOf(card)
 cancelLater.props.onClick();
 await settle();
 check("cancelling a schedule asks the host", rpcCalls.some((call) => call.method === "cancel-schedule"), JSON.stringify(rpcCalls.map((c) => c.method)));
+check("cancel identifies the displayed one-shot", rpcCalls.find((call) => call.method === "cancel-schedule")?.payload.expectedDueAt === "2026-12-03T11:30:00.000Z");
 card = render();
 check("cancelling a schedule confirms at once", textOf(card).includes("已取消定时重启"), textOf(card));
 
@@ -813,7 +855,7 @@ card = render();
 check("the warning banner counts down", /将在 \d+ 秒后自动重启/.test(textOf(card)), textOf(card));
 const postponeButton = findByText(card, "推迟 10 分钟");
 check("the warning banner offers postpone", postponeButton !== null, textOf(card));
-check("the warning banner offers cancel for a one-shot", findByText(card, "取消定时重启") !== null, textOf(card));
+check("a one-shot warning offers one cancel button", findAllByText(card, "取消定时重启").length === 1, textOf(card));
 postponeButton.props.onClick();
 await settle();
 card = render();
@@ -833,6 +875,26 @@ postponeRecurring.props.onClick();
 await settle();
 card = render();
 check("postponing a recurring occurrence confirms", textOf(card).includes("已推迟到"), textOf(card));
+// A later one-shot must not hide the earlier recurring warning. Simulate a
+// second tab moving that occurrence while the first tab still shows it.
+server.scheduledRestart = { dueAt: new Date(Date.now() + 1200000).toISOString() };
+server.recurring.nextAt = new Date(Date.now() + 30000).toISOString();
+server.nextRestart = { dueAt: server.recurring.nextAt, recurring: true };
+await refresh();
+card = render();
+const overlap = findByText(card, "推迟 10 分钟");
+check("the host's earlier recurring warning is visible", overlap !== null, textOf(card));
+check("cancel names the separate one-shot", findAllByText(card, "取消一次性重启").length === 1 && findByText(card, "取消定时重启") === null);
+const displayedAt = server.recurring.nextAt;
+server.recurring = { ...server.recurring, nextAt: new Date(Date.now() + 630000).toISOString() };
+server.nextRestart = { dueAt: server.recurring.nextAt, recurring: true };
+overlap?.props.onClick();
+await settle();
+const expected = rpcCalls.filter((call) => call.method === "postpone-restart").pop()?.payload.expected;
+check("postpone identifies the displayed occurrence", expected?.dueAt === displayedAt && expected.recurring === true, JSON.stringify(expected));
+card = render();
+check("a stale warning refreshes and explains the change", textOf(card).includes("重启计划已变更") && findByText(card, "推迟 10 分钟") === null, textOf(card));
+server.nextRestart = undefined;
 server.recurring = null;
 server.scheduledRestart = null;
 await refresh();
@@ -1007,7 +1069,10 @@ await settle();
 card = render();
 const delayedText = textOf(card);
 check("a delayed stop keeps the page alive", delayedText.includes("秒后失效") === false, delayedText);
-check("a delayed stop stays on the idle actions", findByText(card, "重启服务") !== null, delayedText);
+check("a delayed stop offers cancellation", findByText(card, "取消定时关闭") !== null, delayedText);
+findByText(card, "取消定时关闭").props.onClick();
+await settle();
+check("cancelling a delayed stop restores the idle actions", findByText(render(), "重启服务") !== null);
 
 // --- the update confirmation warns about incompatible plugins ----------------
 server.updateAvailable = true;
